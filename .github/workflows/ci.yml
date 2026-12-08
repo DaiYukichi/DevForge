@@ -1,0 +1,48 @@
+name: CI
+
+# Minimal CI: typecheck and tests on every PR into dev or main.
+# Pin every tool version: `version: latest` makes setup actions call the GitHub API and can hit its rate limit.
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.5"
+          python-version: "3.11"
+      - run: uv sync --locked
+      - run: uv run mypy src
+      - run: uv run pytest
+
+  # Optional: replay database migrations on a throwaway local database (Supabase CLI).
+  # Uncomment if your project keeps migrations in supabase/migrations/. Keep the CLI version pinned.
+  # migrations:
+  #   name: Migrations replay
+  #   runs-on: ubuntu-latest
+  #   timeout-minutes: 15
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: supabase/setup-cli@v1
+  #       with:
+  #         version: 3.5.0
+  #     - run: supabase db start
+  #     - run: supabase db reset
+  #     - if: always()
+  #       run: supabase stop --no-backup

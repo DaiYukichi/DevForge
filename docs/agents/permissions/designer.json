@@ -1,0 +1,44 @@
+{
+  "permissions": {
+    "allow": [
+      "command(scripts/agents/say *)",
+      "command(./scripts/agents/say *)",
+      "command(node scripts/agents/say *)",
+      "mcp(openpencil/*)",
+      "command(git status *)",
+      "command(git diff *)",
+      "command(git add docs/design/*)",
+      "command(git commit *)",
+      "command(git worktree list *)",
+      "command(git rev-parse *)",
+      "command(git branch --show-current)",
+      "command(ls *)",
+      "command(cat *)",
+      "command(head *)",
+      "command(tail *)",
+      "command(wc *)",
+      "command(sed -n *)",
+      "command(diff *)",
+      "command(sort *)",
+      "command(uniq *)",
+      "command(pwd)",
+      "command(echo *)",
+      "command(mkdir *)",
+      "command(uv run pytest)",
+      "command(uv sync)",
+      "command(uv sync --locked)",
+      "command(uv run devforge *)"
+    ],
+    "deny": [
+      "command(git push *)",
+      "command(npm install *)",
+      "command(npx *)",
+      "command(supabase *)",
+      "command(eas *)",
+      "command(curl *)",
+      "command(cat .env*)",
+      "command(uv publish *)",
+      "command(uv publish)"
+    ]
+  }
+}

@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+// Post a message to the team channel (.agents/feed.jsonl in the main checkout).
+//
+//   scripts/agents/say "Plan: 2 workers, W1 migration, W2 tests"
+//   scripts/agents/say --kind gate "typecheck ✅ · tests 102/102 ✅"
+//   scripts/agents/say --kind blocked "Need a decision: …"
+//
+// Kinds: info (default), plan, gate, blocked, report, pr.
+// Who and which task come from this terminal's hc labels (team.name, team.role, team.task);
+// --from and --task override them. Works from any worktree of the repo.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const KINDS = new Set(["info", "plan", "gate", "blocked", "report", "pr"]);
+const args = process.argv.slice(2);
+const opt = {};
+const words = [];
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === "--kind" || a === "--task" || a === "--from") opt[a.slice(2)] = args[++i];
+  else words.push(a);
+}
+const text = words.join(" ").trim();
+if (!text) {
+  console.error('usage: say [--kind info|plan|gate|blocked|report|pr] [--task T2] [--from name] "message"');
+  process.exit(2);
+}
+const kind = opt.kind ?? "info";
+if (!KINDS.has(kind)) {
+  console.error(`unknown kind "${kind}"; use one of: ${[...KINDS].join(", ")}`);
+  process.exit(2);
+}
+
+const address = process.env.HC_TERMINAL_ID ?? null;
+let labels = {};
+if (address) {
+  try {
+    labels = JSON.parse(execFileSync("hc", ["get", address, "--json"], { encoding: "utf8" })).labels ?? {};
+  } catch { /* not under hc: post without labels */ }
+}
+
+const commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+const feed = join(dirname(commonDir), ".agents", "feed.jsonl");
+mkdirSync(dirname(feed), { recursive: true });
+
+const msg = {
+  ts: new Date().toISOString(),
+  from: opt.from ?? labels["team.name"] ?? labels["team.role"] ?? address ?? "unknown",
+  role: labels["team.role"] ?? null,
+  address,
+  task: opt.task ?? labels["team.task"] ?? null,
+  kind,
+  text,
+};
+appendFileSync(feed, JSON.stringify(msg) + "\n");
