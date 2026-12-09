@@ -51,6 +51,7 @@ messages:
   pack.error.path_absolute: "«{file}»: el campo «{field}» contiene «{value}», una ruta absoluta. Usa una ruta relativa a la carpeta del pack o del reto."
   pack.error.path_parent: "«{file}»: el campo «{field}» contiene «{value}», que usa «..». Usa una ruta que se quede dentro de la carpeta del pack o del reto."
   pack.error.path_outside: "«{file}»: el campo «{field}» contiene «{value}», que apunta fuera de la carpeta del pack o del reto (por ejemplo por un enlace simbólico). Usa un archivo dentro de la carpeta."
+  pack.error.folder_outside: "La carpeta «{folder}» apunta fuera del pack (por ejemplo por un enlace simbólico). Sustitúyela por una carpeta real dentro del pack."
   pack.error.path_missing: "«{file}»: el campo «{field}» contiene «{value}», pero ese archivo o carpeta no existe. Créalo o corrige la ruta."
   start.done: "Reto «{id}» listo en: {path}\nLee las instrucciones de esa carpeta y, cuando quieras comprobar tu trabajo, ejecuta «devforge check» desde dentro de ella."
   start.error.unknown_challenge: "No existe ningún reto con el id «{id}» en los packs instalados. Ejecuta «devforge list» para ver los disponibles."

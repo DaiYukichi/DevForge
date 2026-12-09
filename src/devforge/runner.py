@@ -14,6 +14,7 @@ import hashlib
 import math
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -159,17 +160,32 @@ def tree_hash(root: Path, skip: frozenset[str] = frozenset()) -> str:
     for rel, path in iter_user_files(root, skip):
         with path.open("rb") as handle:
             size = os.fstat(handle.fileno()).st_size
-            digest.update(rel.encode("utf-8") + b"\0" + str(size).encode() + b"\0")
+            digest.update(os.fsencode(rel) + b"\0" + str(size).encode() + b"\0")
             while chunk := handle.read(HASH_CHUNK):
                 digest.update(chunk)
     return digest.hexdigest()
+
+
+def copy_regular_file(source: Path, target: Path) -> None:
+    """Copia un archivo regular sin seguir un enlace simbólico puesto después del `lstat` (N3)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(source, flags)  # un enlace simbólico da ELOOP (OSError)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"no es un archivo regular: {source}")
+        with os.fdopen(fd, "rb") as handle, target.open("wb") as out:
+            fd = -1  # ahora `handle` es el dueño del descriptor
+            shutil.copyfileobj(handle, out, HASH_CHUNK)
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _copy_files(source: Path, dest: Path, skip: frozenset[str] = frozenset()) -> None:
     for rel, path in iter_user_files(source, skip):
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        copy_regular_file(path, target)
 
 
 def _remove(path: Path) -> None:
@@ -240,7 +256,7 @@ def run_folder(workspace: Path, challenge: Challenge, marker_file: str) -> Itera
                 base.chmod(0o755)
                 for folder in (work, out, *(p for p in work.rglob("*") if p.is_dir())):
                     folder.chmod(0o777)
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             raise RunnerError(msg("runner.error.files_failed", detail=str(exc))) from exc
         yield RunFolder(work, out, digest)
     finally:
@@ -426,6 +442,24 @@ def parse_junit(path: Path) -> tuple[int, int]:
 # --- Orquestación --------------------------------------------------------------------------------
 
 
+@contextmanager
+def sigterm_as_interrupt() -> Iterator[None]:
+    """Durante la ejecución, SIGTERM actúa como Ctrl-C: mata el contenedor y borra la carpeta (N2)."""
+    sigterm = getattr(signal, "SIGTERM", None)
+    if sigterm is None or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _raise(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt
+
+    previous = signal.signal(sigterm, _raise)
+    try:
+        yield
+    finally:
+        signal.signal(sigterm, previous)
+
+
 def run_isolated(
     pack: Pack,
     challenge: Challenge,
@@ -438,7 +472,7 @@ def run_isolated(
     ensure_docker()
     ensure_image(pack)
     name = f"devforge-{uuid.uuid4().hex}"
-    with run_folder(workspace, challenge, marker_file) as (work, out, digest):
+    with sigterm_as_interrupt(), run_folder(workspace, challenge, marker_file) as (work, out, digest):
         argv = build_run_argv(name, pack.image, challenge.run, work, out)
         timed_out, docker_seconds = run_container(argv, name, limit)
         if timed_out:

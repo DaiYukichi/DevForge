@@ -119,6 +119,9 @@ un error que nombra archivo y campo:
   memoria (512 MB) y CPU (1), tamaño máximo de archivo (64 MiB), 256 descriptores de archivo, `/tmp` de 64 MB y
   `--pull never` (nunca descarga imágenes al ejecutar). El tiempo máximo es 60 s (`DEVFORGE_CHECK_TIMEOUT`
   lo cambia para pruebas).
+- El límite de 64 MiB (`fsize`) es **por archivo**. El espacio total que el contenedor escribe en la carpeta de
+  ejecución del host (`work` y `out`) solo lo limita el tiempo máximo; la carpeta se borra al terminar.
+- Las carpetas de módulo y de reto no pueden ser enlaces simbólicos que salgan de la carpeta del pack.
 - `image` debe ser una referencia de imagen de Docker válida (no puede empezar por `-`), y los `id` del pack
   y de los retos solo pueden usar letras, números, punto, guion y guion bajo: se usan como nombre de carpeta.
 - Las entradas de `tests` deben ser archivos o carpetas concretos del reto: no pueden ser `.` ni coincidir con
@@ -130,9 +133,13 @@ El motor ejecuta `run` con `/bin/sh -c` dentro del contenedor, con directorio de
 (la copia del usuario más los archivos protegidos) y la variable de entorno
 `DEVFORGE_JUNIT=/devforge/out/report.xml`. El comando debe escribir ahí un informe **JUnit XML**.
 
-- aprobados = tests − failures − errors − skipped;
-- fallidos = failures + errors;
-- si no hay informe, el intento cuenta como fallido.
+- Se cuentan primero los elementos `<testcase>` de cada suite: fallido si tiene `<failure>` o `<error>`,
+  omitido si tiene `<skipped>`, aprobado en otro caso.
+- Solo si una suite no tiene ningún `<testcase>` se usan sus atributos: aprobados = tests − failures −
+  errors − skipped (nunca menos de 0); fallidos = failures + errors.
+- El informe no es válido (el intento cuenta como fallido) si un recuento no es finito (`inf`, `nan`), si hay
+  más de 100 000 tests, si no es XML bien formado (se rechaza `<!DOCTYPE`) o si pesa más de 5 MB.
+- si no hay informe, o no contiene ningún test, el intento cuenta como fallido.
 
 ### Modelo de confianza y limitaciones
 

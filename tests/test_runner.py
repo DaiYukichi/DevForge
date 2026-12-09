@@ -389,3 +389,120 @@ def test_rnf03_bad_timeout_env_is_a_clear_error(monkeypatch: pytest.MonkeyPatch)
     assert runner.resolve_timeout() == 7.0
     monkeypatch.delenv("DEVFORGE_CHECK_TIMEOUT")
     assert runner.resolve_timeout() == 60.0
+
+
+# --- Segunda ronda de seguridad (N1-N4, carpetas con enlaces) -----------------------------------
+
+
+def test_rnf03_sigterm_handler_is_installed_restored_and_goes_through_kill_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    previous = signal.getsignal(signal.SIGTERM)
+    with runner.sigterm_as_interrupt():
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler) and handler is not previous
+        killed: list[str] = []
+        monkeypatch.setattr(runner, "_kill_container", killed.append)
+
+        class FakeProc:
+            stdout = __import__("io").BytesIO(b"")
+
+            def wait(self, timeout: float | None = None) -> int:
+                if timeout is not None:
+                    handler(signal.SIGTERM, None)  # type: ignore[operator]
+                return 0
+
+            def kill(self) -> None:
+                pass
+
+        monkeypatch.setattr(runner.subprocess, "Popen", lambda *a, **k: FakeProc())
+        with pytest.raises(KeyboardInterrupt):
+            runner.run_container(["docker"], "devforge-x", 5.0)
+        assert killed == ["devforge-x"]
+    assert signal.getsignal(signal.SIGTERM) is previous
+
+
+def test_rnf03_sigterm_handler_is_skipped_off_the_main_thread() -> None:
+    import signal
+    import threading
+
+    seen: list[object] = []
+
+    def work() -> None:
+        before = signal.getsignal(signal.SIGTERM)
+        with runner.sigterm_as_interrupt():
+            seen.append(signal.getsignal(signal.SIGTERM) is before)
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join()
+    assert seen == [True]
+
+
+def test_rnf06_non_utf8_file_names_are_hashed_without_crashing(tmp_path: Path) -> None:
+    folder = tmp_path / "w"
+    folder.mkdir()
+    try:
+        (folder / os.fsdecode(b"\xff.txt")).write_text("x\n", encoding="utf-8")
+    except (OSError, UnicodeError):
+        pytest.skip("este sistema de archivos no admite nombres que no son UTF-8")
+    assert len(runner.tree_hash(folder)) == 64
+
+
+def test_rnf06_unicode_error_while_copying_is_a_catalog_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = _pack(tmp_path)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.py").write_text("x\n", encoding="utf-8")
+
+    def boom(*_args: object, **_kwargs: object) -> str:
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "nombre raro")
+
+    monkeypatch.setattr(runner, "tree_hash", boom)
+    with pytest.raises(RunnerError, match="nombre raro"), runner.run_folder(
+        ws, pack.challenges[0], MARKER_FILE
+    ):
+        pass
+
+
+def test_rnf03_copy_helper_refuses_a_symlink_swapped_in_after_lstat(tmp_path: Path) -> None:
+    secret = tmp_path / "secreto.txt"
+    secret.write_text("privado\n", encoding="utf-8")
+    link = tmp_path / "enlace.py"
+    link.symlink_to(secret)
+    target = tmp_path / "copia.py"
+    with pytest.raises(OSError):
+        runner.copy_regular_file(link, target)
+    assert not target.exists() or target.read_text(encoding="utf-8") == ""
+    regular = tmp_path / "ok.py"
+    regular.write_text("x = 1\n", encoding="utf-8")
+    runner.copy_regular_file(regular, tmp_path / "ok2.py")
+    assert (tmp_path / "ok2.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_rnf04_symlinked_challenge_folder_outside_the_pack_is_rejected(tmp_path: Path) -> None:
+    from devforge.packs.errors import PackError
+
+    _pack(tmp_path)
+    chals = tmp_path / "pack" / "modules" / "m" / "challenges"
+    outside = tmp_path / "fuera"
+    (chals / "c").rename(outside)
+    (chals / "c").symlink_to(outside)
+    with pytest.raises(PackError, match="modules/m/challenges/c"):
+        load_pack(tmp_path / "pack")
+
+
+def test_rnf04_symlinked_module_folder_outside_the_pack_is_rejected(tmp_path: Path) -> None:
+    from devforge.packs.errors import PackError
+
+    _pack(tmp_path)
+    challenges = tmp_path / "pack" / "modules" / "m" / "challenges"
+    outside = tmp_path / "fuera"
+    challenges.rename(outside)
+    challenges.symlink_to(outside)
+    with pytest.raises(PackError, match="modules/m/challenges"):
+        load_pack(tmp_path / "pack")

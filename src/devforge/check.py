@@ -67,7 +67,7 @@ def run_check(start: Path | None = None, timeout: float | None = None) -> int:
     except (WorkspaceError, RunnerError, EvidenceError) as exc:
         sys.stderr.write(str(exc) + "\n")
         return EXIT_ERROR
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         sys.stderr.write(msg("runner.error.files_failed", detail=str(exc)) + "\n")
         return EXIT_ERROR
     except KeyboardInterrupt:
