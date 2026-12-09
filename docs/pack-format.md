@@ -129,9 +129,10 @@ un error que nombra archivo y campo:
 Con `allow_local: true`, `devforge check --local` ejecuta el comando `run` del reto con `/bin/sh -c` en el
 equipo del usuario, sin Docker (RF-05). **No hay aislamiento** (RNF-03): el código se ejecuta con los permisos
 y la red del usuario, y el motor lo avisa por stderr en cada ejecución. El tiempo máximo (60 s) y Ctrl-C
-detienen todo el grupo de procesos. Un pack sin `allow_local`, o con `false`, rechaza `--local`: no se ejecuta
-nada ni se guarda ningún intento. El pack debe documentar qué necesita el usuario instalado; el pack
-`python-core` necesita Python 3.11+ y pytest (`pip install pytest`).
+detienen el grupo de procesos del comando; los procesos que se desliguen en su propia sesión pueden seguir
+vivos, una razón más para preferir Docker. `--local` se rechaza si el motor corre como root. Un pack sin
+`allow_local`, o con `false`, rechaza `--local`: no se ejecuta nada ni se guarda ningún intento. El pack debe
+documentar en su propia documentación (por ejemplo un `LOCAL.md`) qué necesita el usuario instalado.
 - `image` debe ser una referencia de imagen de Docker válida (no puede empezar por `-`), y los `id` del pack
   y de los retos solo pueden usar letras, números, punto, guion y guion bajo: se usan como nombre de carpeta.
 - Las entradas de `tests` deben ser archivos o carpetas concretos del reto: no pueden ser `.` ni coincidir con

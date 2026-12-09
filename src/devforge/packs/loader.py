@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) DevForge contributors
 
-"""Lectura de un pack desde disco. Solo se leen manifiestos YAML con safe_load (RNF-04)."""
+"""Lectura de un pack desde disco. Solo se leen manifiestos YAML con un SafeLoader (RNF-04)."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -16,8 +17,40 @@ from devforge.packs.errors import PackError
 from devforge.packs.models import CHALLENGE_FILE, PACK_FILE, Challenge, Pack
 from devforge.packs.validator import validate_challenge, validate_pack
 
-# El cargador en C acelera `devforge list` con muchos packs; es seguro igual que SafeLoader.
-_Loader: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_BOOL_TAG = "tag:yaml.org,2002:bool"
+
+
+class _StrictLoader(yaml.SafeLoader):
+    """SafeLoader estricto (L1): solo `true`/`false` son booleanos y las claves repetidas se rechazan.
+
+    PyYAML (YAML 1.1) convierte `yes`, `on`, etc. en `True`; aquí quedan como texto y el validador
+    los rechaza. Las claves duplicadas darían en silencio el último valor.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=True)
+            try:
+                duplicate = key in seen
+                seen.add(key)
+            except TypeError:  # clave no hashable: la rechaza el constructor base
+                break
+            if duplicate:
+                raise yaml.constructor.ConstructorError(
+                    None, None, msg("pack.error.duplicate_key", name=str(key)), key_node.start_mark
+                )
+        return super().construct_mapping(node, deep)
+
+
+_StrictLoader.yaml_implicit_resolvers = {
+    first: [(tag, regexp) for tag, regexp in resolvers if tag != _BOOL_TAG]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_StrictLoader.add_implicit_resolver(
+    _BOOL_TAG, re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$"), list("tTfF")
+)
+_Loader: Any = _StrictLoader
 
 
 def _read_yaml(path: Path, label: str) -> tuple[dict[str, Any] | None, str | None]:

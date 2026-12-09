@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -60,6 +61,10 @@ def run_check(start: Path | None = None, timeout: float | None = None, local: bo
         if local:
             if not pack.allow_local:
                 sys.stderr.write(msg("check.error.local_not_allowed", pack=pack.id) + "\n")
+                return EXIT_ERROR
+            geteuid = getattr(os, "geteuid", None)
+            if geteuid is not None and geteuid() == 0:
+                sys.stderr.write(msg("check.error.local_as_root") + "\n")
                 return EXIT_ERROR
             # Aviso en cada ejecución, antes de copiar nada; ninguna opción lo desactiva (RNF-03).
             sys.stderr.write(msg("check.local.warning") + "\n")

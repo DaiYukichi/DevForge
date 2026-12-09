@@ -238,11 +238,14 @@ def _force_remove(base: Path) -> None:
 
 
 @contextmanager
-def run_folder(workspace: Path, challenge: Challenge, marker_file: str) -> Iterator[RunFolder]:
+def run_folder(
+    workspace: Path, challenge: Challenge, marker_file: str, for_container: bool = True
+) -> Iterator[RunFolder]:
     """Carpeta temporal con `work/` (copia del usuario + tests originales) y `out/` vacía.
 
     El hash se calcula sobre la copia, antes de poner los tests protegidos: el código que se
-    prueba y el que se registra salen de la misma lectura (L4).
+    prueba y el que se registra salen de la misma lectura (L4). Con `for_container=False`
+    (ejecución local) se conservan los permisos 0700 de `mkdtemp`: nadie más puede escribir (H1).
     """
     try:
         base = Path(tempfile.mkdtemp(prefix="devforge-run-")).resolve()
@@ -256,7 +259,7 @@ def run_folder(workspace: Path, challenge: Challenge, marker_file: str) -> Itera
             _copy_files(workspace, work, frozenset({marker_file}))
             digest = tree_hash(work)
             _copy_protected(challenge, work)
-            if container_user().startswith(f"{FALLBACK_UID}:"):
+            if for_container and container_user().startswith(f"{FALLBACK_UID}:"):
                 base.chmod(0o755)
                 for folder in (work, out, *(p for p in work.rglob("*") if p.is_dir())):
                     folder.chmod(0o777)
@@ -474,7 +477,8 @@ def _kill_group(pgid: int) -> None:
 def run_command_local(command: str, cwd: Path, out: Path, timeout: float) -> tuple[bool, int, float]:
     """Ejecuta `command` con `/bin/sh -c` en su propio grupo de procesos, mostrando la salida en vivo.
 
-    Sin aislamiento (RF-05). Al agotarse el tiempo, con Ctrl-C o SIGTERM se mata TODO el grupo.
+    Sin aislamiento (RF-05). Al agotarse el tiempo, con Ctrl-C o SIGTERM se mata el grupo de
+    procesos del comando; los procesos que se desliguen en su propia sesión pueden seguir vivos.
     Devuelve (agotó_el_tiempo, código_de_salida, segundos).
     """
     start = time.monotonic()
@@ -487,11 +491,12 @@ def run_command_local(command: str, cwd: Path, out: Path, timeout: float) -> tup
     except OSError as exc:
         raise RunnerError(msg("runner.error.local_run_failed", detail=str(exc))) from exc
     pgid = proc.pid  # start_new_session: el proceso es líder de su grupo
-    assert proc.stdout is not None
-    reader = threading.Thread(target=_pump, args=(proc.stdout, threading.Lock()), daemon=True)
-    reader.start()
+    reader: threading.Thread | None = None
     timed_out = False
     try:
+        assert proc.stdout is not None
+        reader = threading.Thread(target=_pump, args=(proc.stdout, threading.Lock()), daemon=True)
+        reader.start()
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -504,7 +509,8 @@ def run_command_local(command: str, cwd: Path, out: Path, timeout: float) -> tup
         raise
     finally:
         _kill_group(pgid)  # procesos en segundo plano que sobrevivan al comando
-        reader.join(timeout=5)
+        if reader is not None and reader.is_alive():
+            reader.join(timeout=5)
     return timed_out, proc.returncode, time.monotonic() - start
 
 
@@ -520,7 +526,9 @@ def run_local(
     Usa la misma copia (código del usuario + tests originales) y el mismo informe JUnit que Docker.
     """
     limit = resolve_timeout(timeout)
-    with sigterm_as_interrupt(), run_folder(workspace, challenge, marker_file) as (work, out, digest):
+    with sigterm_as_interrupt(), run_folder(
+        workspace, challenge, marker_file, for_container=False
+    ) as (work, out, digest):
         timed_out, code, seconds = run_command_local(challenge.run, work, out, limit)
         if timed_out:
             sys.stdout.write(msg("runner.timeout_local", seconds=f"{limit:g}") + "\n")

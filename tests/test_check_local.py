@@ -51,6 +51,10 @@ RUNS = {
     "local-fail": REPORT.format(failures=1, failure="<failure/>"),
     "local-sleep": "sleep 300 & echo $! > \"$DEVFORGE_TEST_PIDFILE\"; sleep 300",
     "local-missing": "devforge-no-such-command-xyz",
+    "local-mode": (
+        "ls -ld . .. ../out > \"$DEVFORGE_TEST_MODEFILE\" 2>&1; "
+        + REPORT.format(failures=0, failure="")
+    ),
 }
 
 
@@ -192,10 +196,22 @@ def test_rf05_validator_default_false_and_non_bool_rejected(tmp_path: Path) -> N
     default = make_pack(tmp_path / "a", "")
     assert load_pack(default).allow_local is False
     assert load_pack(make_pack(tmp_path / "b", "allow_local: true\n")).allow_local is True
-    for bad in ("allow_local: yes please\n", "allow_local: 1\n", "allow_local: [true]\n"):
+    for bad in (
+        "allow_local: yes please\n", "allow_local: 1\n", "allow_local: [true]\n",
+        "allow_local: yes\n", "allow_local: on\n", "allow_local: On\n", "allow_local: 'true'\n",
+    ):
         with pytest.raises(PackError) as err:
             load_pack(make_pack(tmp_path / f"c{abs(hash(bad))}", bad))
         assert "allow_local" in str(err.value) and "true" in str(err.value)
+    for good, value in (("True", True), ("FALSE", False)):
+        pack = load_pack(make_pack(tmp_path / f"g{good}", f"allow_local: {good}\n"))
+        assert pack.allow_local is value
+
+
+def test_rf05_duplicate_yaml_key_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(PackError) as err:
+        load_pack(make_pack(tmp_path, "allow_local: false\nallow_local: true\n"))
+    assert "allow_local" in str(err.value) and "repetida" in str(err.value)
 
 
 def test_rf05_timeout_kills_the_whole_process_group_and_records_failed(
@@ -230,8 +246,87 @@ def test_rf05_command_not_found_gives_a_clear_message_and_records_nothing(
     start(tmp_path, monkeypatch, "allow_local: true\n", "local-missing")
     assert run_check(local=True) == 1
     err = capsys.readouterr().err
-    assert "No se encontró un programa" in err and "pip install pytest" in err
+    assert "No se encontró un programa" in err and "documentación del pack" in err
+    for word in ("python", "pytest", "pip"):
+        assert word not in err.lower()  # el motor no nombra ningún lenguaje (RF-02, L5)
     assert attempts("local-missing") == []
+
+
+def test_rnf03_local_run_folder_not_world_writable(
+    devforge_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_docker: None,
+) -> None:
+    modefile = tmp_path / "modes.txt"
+    monkeypatch.setenv("DEVFORGE_TEST_MODEFILE", str(modefile))
+    # Con el uid de reserva (root), el código antiguo habría dejado las carpetas en 0777 (H1).
+    monkeypatch.setattr(runner, "container_user", lambda: f"{runner.FALLBACK_UID}:{runner.FALLBACK_UID}")
+    start(tmp_path, monkeypatch, "allow_local: true\n", "local-mode")
+    assert run_check(local=True) == 0
+    lines = modefile.read_text().splitlines()
+    assert len(lines) == 3
+    for line in lines:
+        mode = line.split()[0]
+        assert mode[5] == "-" and mode[8] == "-", line  # sin escritura para grupo ni otros
+
+
+def test_rnf03_local_run_folder_keeps_container_permissions_for_docker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(runner, "container_user", lambda: f"{runner.FALLBACK_UID}:{runner.FALLBACK_UID}")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "a.txt").write_text("x", encoding="utf-8")
+    challenge = load_pack(make_pack(tmp_path / "p", "allow_local: true\n")).challenges[0]
+    with runner.run_folder(workspace, challenge, ".marker") as (work, out, _):
+        assert work.stat().st_mode & 0o777 == 0o777 and out.stat().st_mode & 0o777 == 0o777
+    with runner.run_folder(workspace, challenge, ".marker", for_container=False) as (work, out, _):
+        assert work.stat().st_mode & 0o022 == 0 and out.stat().st_mode & 0o022 == 0
+
+
+@pytest.mark.parametrize("allow", ["allow_local: true\n", "allow_local: false\n"])
+def test_rnf03_local_refused_as_root_and_nothing_runs(
+    devforge_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], allow: str,
+) -> None:
+    start(tmp_path, monkeypatch, allow, "local-ok")
+    capsys.readouterr()
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("no debe ejecutarse nada")
+
+    monkeypatch.setattr(check_module, "run_local", boom)
+    monkeypatch.setattr(check_module.os, "geteuid", lambda: 0)
+    assert run_check(local=True) == 1
+    out = capsys.readouterr()
+    assert "SIN AISLAMIENTO" not in out.err and out.out == ""
+    if "true" in allow:
+        assert "root" in out.err and "Docker" in out.err
+    else:
+        assert "no permite" in out.err  # primero se rechaza por allow_local
+    assert attempts("local-ok") == []
+
+
+def test_rf05_interrupt_right_after_popen_still_kills_the_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_thread = runner.threading.Thread
+    real_kill = runner._kill_group
+    groups: list[int] = []
+
+    class Boom(real_thread):  # type: ignore[misc,valid-type]
+        def start(self) -> None:
+            raise KeyboardInterrupt  # justo después de Popen (L4)
+
+    def spy(pgid: int) -> None:
+        groups.append(pgid)
+        real_kill(pgid)
+
+    monkeypatch.setattr(runner.threading, "Thread", Boom)
+    monkeypatch.setattr(runner, "_kill_group", spy)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_command_local("sleep 300", tmp_path, tmp_path, 30)
+    assert groups and groups[0] > 1
+    with pytest.raises(ProcessLookupError):  # el grupo ya no existe
+        os.killpg(groups[0], 0)
 
 
 def test_rf05_plain_check_without_docker_suggests_local_only_when_allowed(
