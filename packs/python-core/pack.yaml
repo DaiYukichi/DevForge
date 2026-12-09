@@ -1,0 +1,14 @@
+schema_version: 1
+id: python-core
+name: Python
+language: python
+image: python:3.13-slim
+license:
+  code: AGPL-3.0-or-later
+  content: CC-BY-SA-4.0
+status: activo
+last_reviewed: 2026-12-08
+requires: []
+conflicts: []
+modules:
+  - tests-y-depuracion

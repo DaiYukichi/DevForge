@@ -11,6 +11,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, NoReturn
 
 from devforge.messages import msg
+from devforge.packs.commands import list_challenges, pack_add
 
 PROG = "devforge"
 EXIT_USAGE = 2
@@ -102,6 +103,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if name is None:
         sys.stderr.write(msg("cli.error.no_command", prog=PROG) + "\n")
         return EXIT_USAGE
+    if name == "list":
+        return list_challenges()
+    if name == "pack add":
+        return pack_add(args.path)
     if name == "progress":
         from devforge.progress import run_progress
 
