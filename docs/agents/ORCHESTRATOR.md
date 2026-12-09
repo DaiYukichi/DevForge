@@ -100,8 +100,10 @@ Teams are **roles a lead assigns**, not standing agents:
      --settings "$REPO/docs/agents/permissions/lead.json"
    ```
    `--add-dir $REPO/.agents` lets the lead read its brief and write the channel feed inside agy's sandbox.
-   For a Claude lead through the `claude` CLI, use the same prompt, `--add-dir`, and a Claude permission
-   profile (Claude Code uses `Bash(…)` rule syntax, not agy's `command(…)`).
+   For a Claude lead through the `claude` CLI, use the same prompt, `--add-dir`, and the Claude permission
+   profiles `permissions/claude-lead.json` / `claude-worker.json` (Claude Code uses `Bash(…)` rule syntax,
+   not agy's `command(…)`; keep both families in sync). Dependencies the human approved for a task go on
+   the command line for that run only: `--allowedTools "Bash(uv add *)"`.
 
    **Interactive (`-i`), not headless (`-p`):**
    - The `--settings` profile auto-approves routine commands; anything else **waits for the human**.
