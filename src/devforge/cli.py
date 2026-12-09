@@ -102,5 +102,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if name is None:
         sys.stderr.write(msg("cli.error.no_command", prog=PROG) + "\n")
         return EXIT_USAGE
+    if name == "progress":
+        from devforge.progress import run_progress
+
+        return run_progress()
     sys.stderr.write(msg("cli.not_implemented", command=name) + "\n")
     return EXIT_USAGE
