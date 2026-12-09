@@ -12,7 +12,7 @@ Guía para Lucía Paredes (junior, aprende Python) y para cualquiera que quiera 
 ## Instalar DevForge
 
 ```sh
-git clone <URL-del-repositorio> devforge
+git clone https://github.com/DaiYukichi/DevForge.git devforge
 cd devforge
 uv sync
 uv run devforge --help

@@ -14,7 +14,7 @@ No hace falta repetirlo a mano; estos tests lo cubren (necesitan Docker):
 - `tests/test_check_docker.py::test_rf13_offline_never_pulls_or_builds_when_image_exists` y
   `tests/test_runner.py::test_rf13_existing_image_is_never_built_or_pulled` — con la imagen ya construida no
   se ejecuta ni `docker pull` ni `docker build`.
-- `tests/test_e2e_ventas.py::test_rf04_rf06_e2e_ventas_from_pack_add_to_superado` — el flujo completo del
+- `tests/test_e2e_ventas.py::test_rf04_rf06_rf14_e2e_ventas_from_pack_add_to_superado` — el flujo completo del
   reto `python-01-ventas`.
 
 Lo que sigue es la prueba real, con la red apagada de verdad.

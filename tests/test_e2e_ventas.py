@@ -33,7 +33,7 @@ def docker_image() -> None:
     runner.ensure_image(load_pack(PYTHON_CORE))
 
 
-def test_rf04_rf06_e2e_ventas_from_pack_add_to_superado(
+def test_rf04_rf06_rf14_e2e_ventas_from_pack_add_to_superado(
     docker_image: None,
     devforge_home: Path,
     tmp_path: Path,

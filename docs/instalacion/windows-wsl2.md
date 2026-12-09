@@ -21,7 +21,7 @@ evita problemas de permisos.
 ## Instalar DevForge
 
 ```sh
-git clone <URL-del-repositorio> devforge
+git clone https://github.com/DaiYukichi/DevForge.git devforge
 cd devforge
 uv sync
 uv run devforge --help

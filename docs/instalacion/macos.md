@@ -14,7 +14,7 @@ Guía para Andrés Quispe (senior que retoma Python) y para cualquiera que use u
 ## Instalar DevForge
 
 ```sh
-git clone <URL-del-repositorio> devforge
+git clone https://github.com/DaiYukichi/DevForge.git devforge
 cd devforge
 uv sync
 uv run devforge --help

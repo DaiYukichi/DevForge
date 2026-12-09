@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) DevForge contributors
 
-"""Punto de entrada de la línea de comandos (RF-01..RF-11). Todos los comandos son stubs."""
+"""Punto de entrada de la línea de comandos (RF-01..RF-15)."""
 
 from __future__ import annotations
 
