@@ -9,13 +9,13 @@ import sys
 import time
 from pathlib import Path
 
-from devforge.evidence import EvidenceError, connect, record_attempt
+from devforge.evidence import EvidenceError, connect, mark_skill, record_attempt
 from devforge.messages import msg
 from devforge.packs.errors import PackError, RegistryError
 from devforge.packs.loader import load_pack
 from devforge.packs.models import Challenge, Pack
 from devforge.packs.registry import Registry
-from devforge.runner import RunnerError, run_isolated, tree_hash
+from devforge.runner import RunnerError, RunOutcome, run_isolated, tree_hash
 from devforge.workspace import MARKER_FILE, EXIT_ERROR, EXIT_OK, WorkspaceError, read_marker
 
 EXIT_INTERRUPTED = 130
@@ -47,9 +47,14 @@ def resolve_marker_challenge(pack_id: str, challenge_id: str) -> tuple[Pack, Cha
     raise WorkspaceError(msg("check.error.unknown_challenge", challenge=challenge_id, pack=pack_id))
 
 
-def run_check(start: Path | None = None, timeout: float | None = None) -> int:
+def _is_pass(outcome: RunOutcome) -> bool:
+    return outcome.failed == 0 and outcome.passed > 0 and not outcome.timed_out
+
+
+def run_check(start: Path | None = None, timeout: float | None = None, modo: str = "practica") -> int:
     """`devforge check` (RF-04). Código 0 si todos los tests pasan; 1 en cualquier otro caso."""
     started = time.monotonic()
+    new_skills: list[str] = []
     try:
         marker = read_marker(start)
         pack, challenge = resolve_marker_challenge(marker.pack, marker.challenge)
@@ -60,8 +65,10 @@ def run_check(start: Path | None = None, timeout: float | None = None) -> int:
         try:
             record_attempt(
                 conn, challenge.id, challenge.module, duration,
-                outcome.passed, outcome.failed, outcome.code_hash, "practica",
+                outcome.passed, outcome.failed, outcome.code_hash, modo,
             )
+            if _is_pass(outcome):  # RF-10: superar el reto marca sus habilidades
+                new_skills = [s for s in challenge.skills if mark_skill(conn, s, challenge.id)]
         finally:
             conn.close()
     except (WorkspaceError, RunnerError, EvidenceError) as exc:
@@ -77,5 +84,6 @@ def run_check(start: Path | None = None, timeout: float | None = None) -> int:
         msg("check.summary", passed=outcome.passed, failed=outcome.failed, seconds=f"{duration:.1f}")
         + "\n"
     )
-    ok = outcome.failed == 0 and outcome.passed > 0 and not outcome.timed_out
-    return EXIT_OK if ok else EXIT_ERROR
+    if new_skills:
+        sys.stdout.write(msg("check.skills_marked", skills=", ".join(new_skills)) + "\n")
+    return EXIT_OK if _is_pass(outcome) else EXIT_ERROR
