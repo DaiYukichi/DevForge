@@ -1,68 +1,87 @@
 # Instalar DevForge en Windows (WSL2 + Docker Desktop)
 
-DevForge se usa en Windows dentro de **WSL2** (Ubuntu), con **Docker Desktop** conectado a WSL2.
-Guía pensada para Lucía Paredes o Carmen Vidal en un portátil con Windows 10/11.
+En Windows 10 y 11, DevForge se usa dentro de **WSL2** (un Linux Ubuntu integrado en Windows), con
+**Docker Desktop** conectado a él.
 
-## Qué necesitas
+## Requisitos
 
-1. **WSL2 con Ubuntu**: en PowerShell como administrador, `wsl --install -d Ubuntu`, reinicia y crea tu
-   usuario de Linux. Comprueba con `wsl -l -v` (la versión debe ser 2).
+1. **WSL2 con Ubuntu.** En PowerShell, abierto como administrador: `wsl --install -d Ubuntu`. Después se
+   reinicia el equipo y se crea el usuario de Linux que se pide. Se comprueba con `wsl -l -v` (la columna
+   de versión debe indicar 2).
 2. **Docker Desktop**: <https://docs.docker.com/desktop/setup/install/windows-install/>. En
-   *Settings → General* activa «Use the WSL 2 based engine»; en *Settings → Resources → WSL integration*
-   activa Ubuntu. Déjalo en marcha.
-3. Dentro de la terminal de **Ubuntu** (no PowerShell) el resto:
-   - Python 3.11+: `python3 --version` (Ubuntu 24.04 trae 3.12). Si falta: `sudo apt update && sudo apt install -y python3 git curl`.
-   - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh` y abre una terminal nueva. Comprueba con `uv --version`.
+   *Settings → General* se activa «Use the WSL 2 based engine», y en *Settings → Resources → WSL
+   integration* se activa Ubuntu. Docker Desktop debe quedar en marcha.
+3. El resto se hace en la terminal de **Ubuntu**, no en PowerShell:
+   - Python 3.11+: `python3 --version` (Ubuntu 24.04 incluye 3.12). Si falta:
+     `sudo apt update && sudo apt install -y python3 git curl`.
+   - uv: `curl -LsSf https://astral.sh/uv/install.sh | sh`; después se abre una terminal nueva y se comprueba
+     con `uv --version`.
    - Docker desde Ubuntu: `docker info` debe responder.
 
-**Trabaja siempre dentro del sistema de archivos de Linux** (`~/…`), no en `/mnt/c/…`: es más rápido y
-evita problemas de permisos.
+Conviene trabajar siempre dentro del sistema de archivos de Linux (`~/…`) y no en `/mnt/c/…`: es más
+rápido y evita problemas de permisos.
 
 ## Instalar DevForge
 
+DevForge se descarga en la carpeta `~/devforge`:
+
 ```sh
-git clone https://github.com/DaiYukichi/DevForge.git devforge
-cd devforge
+git clone https://github.com/DaiYukichi/DevForge.git ~/devforge
+cd ~/devforge
 uv sync
 uv run devforge --help
 ```
 
-## Añadir el pack de Python
+Si aparece la lista de comandos en español, la instalación está lista.
 
-Desde la carpeta `devforge`:
+Para poder escribir solo `devforge` desde cualquier carpeta, se añade un atajo a la configuración de la
+terminal (`~/.bashrc`) y se abre una terminal nueva:
 
 ```sh
-uv run devforge pack add packs/python-core
+echo 'alias devforge="uv run --project $HOME/devforge devforge"' >> `~/.bashrc`
 ```
 
-## Tu primer reto en 10 líneas
+## Añadir el pack de Python
+
+Los retos vienen en *packs*. El de Python está incluido en el repositorio:
+
+```sh
+devforge pack add ~/devforge/packs/python-core
+devforge list
+```
+
+`devforge list` muestra los retos disponibles.
+
+## El primer reto
 
 ```sh
 mkdir -p ~/retos && cd ~/retos
-uv run --project ~/devforge devforge start python-01-ventas
+devforge start python-01-ventas
 cd python-01-ventas
-# lee INSTRUCCIONES.md y edita ventas.py
-uv run --project ~/devforge devforge check     # ejecuta los tests en un contenedor
-uv run --project ~/devforge devforge hint 1    # una pista, si te atascas
-uv run --project ~/devforge devforge progress  # tus intentos y tu estado
 ```
 
-(Si clonaste DevForge en otra carpeta, cambia `~/devforge`. Con `source ~/devforge/.venv/bin/activate`
-basta escribir `devforge …`.) Puedes editar `ventas.py` con VS Code: ejecuta `code .` dentro de la carpeta
-del reto en Ubuntu.
+La carpeta del reto contiene `INSTRUCCIONES.md`, que explica el problema, y el código que hay que
+arreglar (`ventas.py`). Se puede editar con VS Code ejecutando `code .` dentro de la carpeta del reto. Mientras se trabaja:
 
-`devforge list` muestra los retos disponibles. `devforge solution` enseña la solución; si el reto aún no
-está superado pide confirmación y lo deja registrado.
+```sh
+devforge check       # ejecuta los tests en un contenedor aislado y guarda el intento
+devforge hint 1      # muestra la primera pista (hay varias, de la más general a la más concreta)
+devforge progress    # muestra los intentos, el tiempo y el estado de cada reto
+```
+
+El reto se supera cuando `devforge check` informa que todos los tests pasan. `devforge solution` muestra la
+solución; si el reto aún no está superado, pide confirmación y deja constancia de que se consultó.
 
 ## Problemas frecuentes
 
-- **«Docker está instalado pero no responde»** o «no se encuentra el comando docker»: abre Docker Desktop,
-  espera a que arranque y revisa que la integración con Ubuntu esté activada (paso 2). Reinicia la
-  terminal de Ubuntu.
-- **La primera vez `check` tarda y pide internet**: DevForge construye la imagen de ejecución una sola vez
-  y necesita conexión para descargar la imagen base. Después funciona sin red.
-- **No puedes usar Docker**: `devforge check --local` ejecuta los tests dentro de Ubuntu. **No tiene
-  aislamiento**: el código corre con tus permisos, con acceso a tus archivos y a la red, y DevForge lo
-  avisa cada vez. Úsalo solo con código en el que confíes. Necesitas `pip install pytest` en Ubuntu (ver
-  `packs/python-core/LOCAL.md`).
-- **«Ya existe …» al hacer `start`**: la carpeta del reto ya existe; bórrala o muévela para empezar de nuevo.
+- **«Docker está instalado pero no responde» o «no se encuentra el comando docker».** Docker Desktop no está
+  en marcha o no está conectado a Ubuntu: se abre Docker Desktop, se revisa la integración con Ubuntu
+  (paso 2 de Requisitos) y se abre una terminal de Ubuntu nueva.
+- **No se puede usar Docker.** `devforge check --local` ejecuta los tests directamente en Ubuntu, sin
+  contenedor. **Este modo no tiene aislamiento**: el código del reto corre con los permisos del usuario,
+  con acceso a sus archivos y a la red, y DevForge lo advierte cada vez. Conviene usarlo solo con código de
+  confianza. Requiere Python 3.11+ y pytest (`pip install pytest`).
+- **«Ya existe…» al ejecutar `start`.** La carpeta del reto ya existe. Para empezar de nuevo, se borra o se
+  mueve esa carpeta.
+- **La primera vez, `check` tarda y necesita internet.** DevForge construye una sola vez el entorno donde
+  se ejecutan los tests, y para eso descarga una imagen base. A partir de entonces funciona sin conexión.
