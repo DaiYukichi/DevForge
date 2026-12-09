@@ -6,7 +6,6 @@ from devforge.messages import msg
 COMMANDS = ["list", "pack", "start", "check", "hint", "progress", "skill", "solution"]
 
 STUBS = [
-    (["check", "--local"], "check"),
     (["hint", "1"], "hint"),
     (["skill", "mark", "bucles"], "skill mark"),
     (["solution"], "solution"),

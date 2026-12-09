@@ -50,6 +50,10 @@ class RunnerError(Exception):
     """La ejecución aislada no pudo hacerse. El texto ya viene del catálogo."""
 
 
+class DockerUnavailableError(RunnerError):
+    """Docker no está instalado o su servicio no responde."""
+
+
 @dataclass(frozen=True)
 class RunOutcome:
     """Resultado de una ejecución: recuento, tiempo dentro de `docker run` y causa de fallo."""
@@ -92,15 +96,15 @@ def resolve_timeout(timeout: float | None = None) -> float:
 def ensure_docker() -> None:
     """Comprueba que la CLI de Docker existe y que el servicio responde."""
     if shutil.which("docker") is None:
-        raise RunnerError(msg("runner.error.no_docker"))
+        raise DockerUnavailableError(msg("runner.error.no_docker"))
     try:
         result = subprocess.run(
             ["docker", "info"], capture_output=True, timeout=DAEMON_TIMEOUT_S, check=False
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise RunnerError(msg("runner.error.daemon_down")) from None
+        raise DockerUnavailableError(msg("runner.error.daemon_down")) from None
     if result.returncode != 0:
-        raise RunnerError(msg("runner.error.daemon_down"))
+        raise DockerUnavailableError(msg("runner.error.daemon_down"))
 
 
 def _image_exists(image: str) -> bool:
@@ -458,6 +462,79 @@ def sigterm_as_interrupt() -> Iterator[None]:
         yield
     finally:
         signal.signal(sigterm, previous)
+
+
+def _kill_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def run_command_local(command: str, cwd: Path, out: Path, timeout: float) -> tuple[bool, int, float]:
+    """Ejecuta `command` con `/bin/sh -c` en su propio grupo de procesos, mostrando la salida en vivo.
+
+    Sin aislamiento (RF-05). Al agotarse el tiempo, con Ctrl-C o SIGTERM se mata TODO el grupo.
+    Devuelve (agotó_el_tiempo, código_de_salida, segundos).
+    """
+    start = time.monotonic()
+    env = {**os.environ, "DEVFORGE_JUNIT": str(out / REPORT_NAME)}
+    try:
+        proc = subprocess.Popen(
+            ["/bin/sh", "-c", command], cwd=cwd, env=env, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+    except OSError as exc:
+        raise RunnerError(msg("runner.error.local_run_failed", detail=str(exc))) from exc
+    pgid = proc.pid  # start_new_session: el proceso es líder de su grupo
+    assert proc.stdout is not None
+    reader = threading.Thread(target=_pump, args=(proc.stdout, threading.Lock()), daemon=True)
+    reader.start()
+    timed_out = False
+    try:
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_group(pgid)
+            proc.wait()
+    except BaseException:  # Ctrl-C, SIGTERM u otro fallo: no dejar procesos vivos
+        _kill_group(pgid)
+        proc.wait()
+        raise
+    finally:
+        _kill_group(pgid)  # procesos en segundo plano que sobrevivan al comando
+        reader.join(timeout=5)
+    return timed_out, proc.returncode, time.monotonic() - start
+
+
+def run_local(
+    pack: Pack,
+    challenge: Challenge,
+    workspace: Path,
+    marker_file: str,
+    timeout: float | None = None,
+) -> RunOutcome:
+    """Ejecuta los tests del reto en el entorno del usuario, SIN aislamiento (RF-05, RNF-03).
+
+    Usa la misma copia (código del usuario + tests originales) y el mismo informe JUnit que Docker.
+    """
+    limit = resolve_timeout(timeout)
+    with sigterm_as_interrupt(), run_folder(workspace, challenge, marker_file) as (work, out, digest):
+        timed_out, code, seconds = run_command_local(challenge.run, work, out, limit)
+        if timed_out:
+            sys.stdout.write(msg("runner.timeout_local", seconds=f"{limit:g}") + "\n")
+            return RunOutcome(0, 1, seconds, timed_out=True, code_hash=digest)
+        try:
+            passed, failed = parse_junit(out / REPORT_NAME)
+        except ValueError as exc:
+            if code in (126, 127) and str(exc) == "runner.report.missing":
+                raise RunnerError(msg("runner.error.local_command_not_found", pack=pack.id)) from None
+            sys.stdout.write(msg(str(exc), max_mb=MAX_REPORT_BYTES // (1024 * 1024)) + "\n")
+            if str(exc) == "runner.report.missing":
+                sys.stdout.write(msg("runner.local_missing_hint", pack=pack.id) + "\n")
+            return RunOutcome(0, 1, seconds, report_problem=str(exc), code_hash=digest)
+    return RunOutcome(passed, failed, seconds, code_hash=digest)
 
 
 def run_isolated(

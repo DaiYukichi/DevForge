@@ -23,12 +23,13 @@ def _fake_run(returncode: int = 0) -> Any:
     return fake
 
 
-def test_rf04_docker_missing_mentions_install_and_local(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_rf04_docker_missing_mentions_install(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runner.shutil, "which", lambda _name: None)
     with pytest.raises(RunnerError) as exc:
         runner.ensure_docker()
     text = str(exc.value)
-    assert "no está instalado" in text and "docs.docker.com" in text and "--local" in text
+    # `--local` solo se sugiere aparte y si el pack lo permite (RF-05); ver test_check_local.py
+    assert "no está instalado" in text and "docs.docker.com" in text and "--local" not in text
 
 
 def test_rf04_daemon_down_says_to_start_docker(monkeypatch: pytest.MonkeyPatch) -> None:

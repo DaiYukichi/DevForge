@@ -4,6 +4,7 @@ name: Python
 language: python
 image: devforge/python-core:1
 build: docker/Dockerfile
+allow_local: true  # `devforge check --local`: necesita Python 3.11+ y pytest (pip install pytest)
 license:
   code: AGPL-3.0-or-later
   content: CC-BY-SA-4.0

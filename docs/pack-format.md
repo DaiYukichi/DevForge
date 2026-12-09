@@ -56,6 +56,7 @@ modules:
 | `last_reviewed` | Sí | Fecha de la última revisión, `AAAA-MM-DD` (RNF-12) |
 | `modules` | Sí | Lista de carpetas de módulo |
 | `build` | No | Ruta, relativa a la raíz del pack, de un Dockerfile con el que construir `image` (ver «Imagen y ejecución») |
+| `allow_local` | No | `true` o `false` (por defecto `false`). Si es `true`, `devforge check --local` puede ejecutar los tests en el entorno del usuario, sin contenedor (RF-05). Cualquier otro valor se rechaza. Ver «Ejecución local» |
 | `requires`, `conflicts` | No | Listas de ids de otros packs |
 
 ## `challenge.yaml`
@@ -122,6 +123,15 @@ un error que nombra archivo y campo:
 - El límite de 64 MiB (`fsize`) es **por archivo**. El espacio total que el contenedor escribe en la carpeta de
   ejecución del host (`work` y `out`) solo lo limita el tiempo máximo; la carpeta se borra al terminar.
 - Las carpetas de módulo y de reto no pueden ser enlaces simbólicos que salgan de la carpeta del pack.
+
+## Ejecución local
+
+Con `allow_local: true`, `devforge check --local` ejecuta el comando `run` del reto con `/bin/sh -c` en el
+equipo del usuario, sin Docker (RF-05). **No hay aislamiento** (RNF-03): el código se ejecuta con los permisos
+y la red del usuario, y el motor lo avisa por stderr en cada ejecución. El tiempo máximo (60 s) y Ctrl-C
+detienen todo el grupo de procesos. Un pack sin `allow_local`, o con `false`, rechaza `--local`: no se ejecuta
+nada ni se guarda ningún intento. El pack debe documentar qué necesita el usuario instalado; el pack
+`python-core` necesita Python 3.11+ y pytest (`pip install pytest`).
 - `image` debe ser una referencia de imagen de Docker válida (no puede empezar por `-`), y los `id` del pack
   y de los retos solo pueden usar letras, números, punto, guion y guion bajo: se usan como nombre de carpeta.
 - Las entradas de `tests` deben ser archivos o carpetas concretos del reto: no pueden ser `.` ni coincidir con

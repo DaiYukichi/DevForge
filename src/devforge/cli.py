@@ -111,10 +111,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from devforge.workspace import start_challenge
 
         return start_challenge(args.challenge)
-    if name == "check" and not args.local:
+    if name == "check":
         from devforge.check import run_check
 
-        return run_check()
+        return run_check(local=args.local)
     if name == "progress":
         from devforge.progress import run_progress
 

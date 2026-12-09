@@ -86,6 +86,15 @@ class _Checker:
             return None
         return value
 
+    def boolean(self, key: str, *, default: bool = False) -> bool:
+        value = self._get(self.data, key, key, False)
+        if value is None:
+            return default
+        if not isinstance(value, bool):
+            self._wrong_type(key, "pack.type.bool")
+            return default
+        return value
+
     def schema_version(self) -> None:
         value = self._get(self.data, "schema_version", "schema_version", True)
         if value is None:
@@ -190,6 +199,7 @@ def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | N
     build = c.text("build", required=False)
     if build is not None and not _safe_rel_path(c, "build", build, root, must_exist=True):
         build = None
+    allow_local = c.boolean("allow_local")
 
     if c.errors:
         return None, c.errors
@@ -201,6 +211,7 @@ def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | N
             license=License(code=code_license, content=content_license),
             status=status, last_reviewed=last_reviewed, modules=modules, root=root,
             requires=requires, conflicts=conflicts, build=build,
+            allow_local=allow_local,
         ),
         [],
     )
