@@ -1,0 +1,11 @@
+fecha;vendedor;producto;cantidad;precio_unitario
+2026-03-02;Marta Sol;Cuaderno;3;4.50
+2026-03-02;Iván Rey;Lápiz;10;0.80
+2026-03-03;Marta Sol;Mochila;1;25.00
+2026-03-04;Iván Rey;Cuaderno;2;4.50
+2026-03-05;Nora Vega;Lápiz;20;0.80
+2026-03-05;Nora Vega;Mochila;2;25.00
+2026-03-06;Marta Sol;Lápiz;5;0.80
+2026-03-07;Iván Rey;Regla;4;1.25
+2026-03-08;Nora Vega;Cuaderno;6;4.50
+2026-03-09;Marta Sol;Regla;8;1.25
