@@ -10,8 +10,11 @@ El código del usuario y del pack solo se ejecuta dentro del contenedor.
 
 from __future__ import annotations
 
+import hashlib
+import math
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -23,6 +26,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from devforge.messages import msg
 from devforge.packs.models import Challenge, Pack
@@ -30,6 +34,9 @@ from devforge.packs.models import Challenge, Pack
 ENV_TIMEOUT = "DEVFORGE_CHECK_TIMEOUT"
 DEFAULT_TIMEOUT_S = 60.0
 MAX_REPORT_BYTES = 5 * 1024 * 1024
+MAX_REPORT_TESTS = 100_000
+MAX_FILE_BYTES = 64 * 1024 * 1024  # ulimit fsize del contenedor (en bytes)
+HASH_CHUNK = 64 * 1024
 FALLBACK_UID = 65534
 CONTAINER_WORK = "/devforge/work"
 CONTAINER_OUT = "/devforge/out"
@@ -51,6 +58,15 @@ class RunOutcome:
     docker_seconds: float
     timed_out: bool = False
     report_problem: str | None = None
+    code_hash: str = ""
+
+
+class RunFolder(NamedTuple):
+    """Carpetas de una ejecución y hash del código del usuario tal como se copió."""
+
+    work: Path
+    out: Path
+    code_hash: str
 
 
 def resolve_timeout(timeout: float | None = None) -> float:
@@ -126,9 +142,27 @@ def iter_user_files(root: Path, skip: frozenset[str] = frozenset()) -> Iterator[
         for name in sorted(files):
             path = here / name
             rel = path.relative_to(root).as_posix()
-            if path.is_symlink() or rel in skip:
+            if rel in skip:
+                continue
+            try:
+                mode = os.lstat(path).st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):  # sin enlaces, tuberías, sockets ni dispositivos
                 continue
             yield rel, path
+
+
+def tree_hash(root: Path, skip: frozenset[str] = frozenset()) -> str:
+    """sha256 de rutas relativas ordenadas y contenidos de los archivos regulares bajo `root`."""
+    digest = hashlib.sha256()
+    for rel, path in iter_user_files(root, skip):
+        with path.open("rb") as handle:
+            size = os.fstat(handle.fileno()).st_size
+            digest.update(rel.encode("utf-8") + b"\0" + str(size).encode() + b"\0")
+            while chunk := handle.read(HASH_CHUNK):
+                digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _copy_files(source: Path, dest: Path, skip: frozenset[str] = frozenset()) -> None:
@@ -169,23 +203,48 @@ def container_user() -> str:
     return f"{getuid()}:{getgid()}"
 
 
+def _force_remove(base: Path) -> None:
+    """Borra la carpeta de ejecución aunque el código del contenedor le quitara permisos (L5)."""
+    stack = [base]
+    while stack:
+        folder = stack.pop()
+        try:
+            folder.chmod(folder.lstat().st_mode | stat.S_IRWXU)
+            with os.scandir(folder) as entries:
+                stack.extend(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+    shutil.rmtree(base, ignore_errors=True)
+
+
 @contextmanager
-def run_folder(workspace: Path, challenge: Challenge, marker_file: str) -> Iterator[tuple[Path, Path]]:
-    """Carpeta temporal con `work/` (copia del usuario + tests originales) y `out/` vacía."""
-    base = Path(tempfile.mkdtemp(prefix="devforge-run-")).resolve()
+def run_folder(workspace: Path, challenge: Challenge, marker_file: str) -> Iterator[RunFolder]:
+    """Carpeta temporal con `work/` (copia del usuario + tests originales) y `out/` vacía.
+
+    El hash se calcula sobre la copia, antes de poner los tests protegidos: el código que se
+    prueba y el que se registra salen de la misma lectura (L4).
+    """
     try:
-        work, out = base / "work", base / "out"
-        work.mkdir()
-        out.mkdir()
-        _copy_files(workspace, work, frozenset({marker_file}))
-        _copy_protected(challenge, work)
-        if container_user().startswith(f"{FALLBACK_UID}:"):
-            base.chmod(0o755)
-            for folder in (work, out, *(p for p in work.rglob("*") if p.is_dir())):
-                folder.chmod(0o777)
-        yield work, out
+        base = Path(tempfile.mkdtemp(prefix="devforge-run-")).resolve()
+    except OSError as exc:
+        raise RunnerError(msg("runner.error.files_failed", detail=str(exc))) from exc
+    try:
+        try:
+            work, out = base / "work", base / "out"
+            work.mkdir()
+            out.mkdir()
+            _copy_files(workspace, work, frozenset({marker_file}))
+            digest = tree_hash(work)
+            _copy_protected(challenge, work)
+            if container_user().startswith(f"{FALLBACK_UID}:"):
+                base.chmod(0o755)
+                for folder in (work, out, *(p for p in work.rglob("*") if p.is_dir())):
+                    folder.chmod(0o777)
+        except OSError as exc:
+            raise RunnerError(msg("runner.error.files_failed", detail=str(exc))) from exc
+        yield RunFolder(work, out, digest)
     finally:
-        shutil.rmtree(base, ignore_errors=True)
+        _force_remove(base)
 
 
 # --- Contenedor ----------------------------------------------------------------------------------
@@ -206,8 +265,10 @@ def build_run_argv(name: str, image: str, run_command: str, work: Path, out: Pat
         "--pids-limit", "256",
         "--memory", "512m", "--memory-swap", "512m",
         "--cpus", "1",
-        "--read-only", "--tmpfs", "/tmp",
+        "--ulimit", f"fsize={MAX_FILE_BYTES}", "--ulimit", "nofile=256:256",
+        "--read-only", "--tmpfs", "/tmp:rw,size=64m",
         "--init",
+        "--pull", "never",
         image, "/bin/sh", "-c", run_command,
     ]
 
@@ -263,21 +324,72 @@ def run_container(argv: list[str], name: str, timeout: float) -> tuple[bool, flo
 # --- Informe JUnit -------------------------------------------------------------------------------
 
 
-def _attr(suite: ET.Element, attr: str) -> int | None:
+def _attr(suite: ET.Element, attr: str) -> int:
+    """Valor numérico de un atributo del informe; 0 si falta o no es un número.
+
+    `inf`, `nan` o valores fuera de rango invalidan el informe (L2).
+    """
     value = suite.get(attr)
     if value is None:
-        return None
+        return 0
     try:
-        return max(0, int(float(value)))
+        number = float(value)
     except ValueError:
-        return None
+        return 0
+    if not math.isfinite(number) or number > MAX_REPORT_TESTS:
+        raise ValueError("runner.report.invalid")
+    return max(0, int(number))
 
 
-def _count(suite: ET.Element, attr: str, tags: tuple[str, ...]) -> int:
-    value = _attr(suite, attr)
-    if value is not None:
-        return value
-    return sum(1 for case in suite.iter("testcase") for child in case if child.tag in tags)
+def _read_report(path: Path) -> bytes:
+    """Lee el informe sin seguir enlaces, solo si es un archivo regular y con tope de tamaño (M1)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        raise ValueError("runner.report.missing") from None
+    except OSError:  # enlace simbólico (ELOOP) u otro acceso que no corresponde a un informe
+        raise ValueError("runner.report.invalid") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("runner.report.invalid")
+        chunks: list[bytes] = []
+        remaining = MAX_REPORT_BYTES + 1
+        while remaining > 0:
+            try:
+                chunk = os.read(fd, min(remaining, HASH_CHUNK))
+            except OSError:
+                raise ValueError("runner.report.invalid") from None
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    if len(data) > MAX_REPORT_BYTES:
+        raise ValueError("runner.report.too_big")
+    return data
+
+
+def _suite_counts(suite: ET.Element) -> tuple[int, int, int]:
+    """(aprobados, fallidos, total) de una suite: se cuentan los `<testcase>` si existen."""
+    cases = list(suite.iter("testcase"))
+    if cases:
+        if len(cases) > MAX_REPORT_TESTS:
+            raise ValueError("runner.report.invalid")
+        failed = skipped = 0
+        for case in cases:
+            tags = {child.tag for child in case}
+            if tags & {"failure", "error"}:
+                failed += 1
+            elif "skipped" in tags:
+                skipped += 1
+        return len(cases) - failed - skipped, failed, len(cases)
+    count, failures, errors, skipped = (
+        _attr(suite, name) for name in ("tests", "failures", "errors", "skipped")
+    )
+    return max(0, count - failures - errors - skipped), failures + errors, count
 
 
 def parse_junit(path: Path) -> tuple[int, int]:
@@ -285,16 +397,7 @@ def parse_junit(path: Path) -> tuple[int, int]:
 
     Lanza `ValueError` con una clave de mensaje si falta, pesa demasiado o no es válido.
     """
-    try:
-        size = path.stat().st_size
-    except OSError:
-        raise ValueError("runner.report.missing") from None
-    if size > MAX_REPORT_BYTES:
-        raise ValueError("runner.report.too_big")
-    try:
-        data = path.read_bytes()
-    except OSError:
-        raise ValueError("runner.report.missing") from None
+    data = _read_report(path)
     if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
         raise ValueError("runner.report.invalid")
     try:
@@ -309,14 +412,12 @@ def parse_junit(path: Path) -> tuple[int, int]:
         raise ValueError("runner.report.invalid")
     passed = failed = total = 0
     for suite in suites:
-        tests = _attr(suite, "tests")
-        count = tests if tests is not None else sum(1 for _ in suite.iter("testcase"))
-        failures = _count(suite, "failures", ("failure",))
-        errors = _count(suite, "errors", ("error",))
-        skipped = _count(suite, "skipped", ("skipped",))
-        total += count
-        failed += failures + errors
-        passed += max(0, count - failures - errors - skipped)
+        suite_passed, suite_failed, suite_total = _suite_counts(suite)
+        passed += suite_passed
+        failed += suite_failed
+        total += suite_total
+    if max(passed, failed, total) > MAX_REPORT_TESTS:
+        raise ValueError("runner.report.invalid")
     if total == 0:
         raise ValueError("runner.report.empty")
     return passed, failed
@@ -337,15 +438,15 @@ def run_isolated(
     ensure_docker()
     ensure_image(pack)
     name = f"devforge-{uuid.uuid4().hex}"
-    with run_folder(workspace, challenge, marker_file) as (work, out):
+    with run_folder(workspace, challenge, marker_file) as (work, out, digest):
         argv = build_run_argv(name, pack.image, challenge.run, work, out)
         timed_out, docker_seconds = run_container(argv, name, limit)
         if timed_out:
             sys.stdout.write(msg("runner.timeout", seconds=f"{limit:g}") + "\n")
-            return RunOutcome(0, 1, docker_seconds, timed_out=True)
+            return RunOutcome(0, 1, docker_seconds, timed_out=True, code_hash=digest)
         try:
             passed, failed = parse_junit(out / REPORT_NAME)
         except ValueError as exc:
             sys.stdout.write(msg(str(exc), max_mb=MAX_REPORT_BYTES // (1024 * 1024)) + "\n")
-            return RunOutcome(0, 1, docker_seconds, report_problem=str(exc))
-    return RunOutcome(passed, failed, docker_seconds)
+            return RunOutcome(0, 1, docker_seconds, report_problem=str(exc), code_hash=digest)
+    return RunOutcome(passed, failed, docker_seconds, code_hash=digest)

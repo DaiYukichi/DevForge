@@ -1,11 +1,14 @@
 import hashlib
+import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import yaml
 
 from devforge.cli import main
-from devforge.workspace import MARKER_FILE, WorkspaceError, read_marker
+from devforge.packs.loader import load_pack
+from devforge.workspace import MARKER_FILE, WorkspaceError, create_workspace, read_marker
 
 CHALLENGE_DIR = "modules/depuracion/challenges/demo-01-suma"
 
@@ -169,3 +172,65 @@ def test_rf02_real_python_core_pack_loads_and_starts(
     assert not (dest / "solucion").exists()
     assert not (dest / "NOTAS.plantilla.md").exists()
     assert not (dest / "challenge.yaml").exists()
+
+
+# --- H1: un id de reto o de pack nunca escribe fuera de la carpeta actual (RNF-03, RNF-04) ------
+
+UNSAFE_IDS = ["../x", "./../x", "/abs", "a/b", "a\nb", "..", ".", "-x", "a\\b", ""]
+
+
+@pytest.mark.parametrize("bad_id", UNSAFE_IDS)
+def test_rnf04_create_workspace_refuses_unsafe_challenge_ids(
+    installed: Path, tmp_path: Path, bad_id: str
+) -> None:
+    pack = load_pack(installed.parent / "demo-pack")
+    challenge = replace(pack.challenges[0], id=bad_id)
+    parent = tmp_path / "work"
+    before = sorted(p.name for p in tmp_path.iterdir())
+    with pytest.raises(WorkspaceError):
+        create_workspace(pack, challenge, parent)
+    assert list(parent.iterdir()) == []  # nada a medias dentro
+    assert sorted(p.name for p in tmp_path.iterdir()) == before  # ni fuera
+
+
+def test_rnf04_traversal_with_dot_prefix_cannot_escape(installed: Path, tmp_path: Path) -> None:
+    pack = load_pack(installed.parent / "demo-pack")
+    outside = tmp_path / "fuera"
+    parent = tmp_path / "work" / "sub"
+    parent.mkdir()
+    challenge = replace(pack.challenges[0], id=f"./../../fuera/{'x'}")
+    with pytest.raises(WorkspaceError):
+        create_workspace(pack, challenge, parent)
+    assert not outside.exists()
+
+
+def test_rnf04_workspace_temp_folder_does_not_use_the_challenge_id(
+    installed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names: list[str] = []
+    real = tempfile.mkdtemp
+
+    def spy(*args: object, **kwargs: object) -> str:
+        path = real(*args, **kwargs)  # type: ignore[call-overload]
+        names.append(Path(path).name)
+        return str(path)
+
+    monkeypatch.setattr("devforge.workspace.tempfile.mkdtemp", spy)
+    assert main(["start", "demo-01-suma"]) == 0
+    assert len(names) == 1 and names[0].startswith(".devforge-tmp-") and "demo-01" not in names[0]
+    assert not names[0] in {p.name for p in installed.iterdir()}  # ya renombrada
+
+
+@pytest.mark.parametrize("field", ["pack", "challenge"])
+@pytest.mark.parametrize("bad", ["../x", "a/b", "a\nb", "/abs", "-x"])
+def test_rnf04_marker_with_unsafe_names_is_rejected(tmp_path: Path, field: str, bad: str) -> None:
+    data = {"schema_version": 1, "pack": "p", "challenge": "c", field: bad}
+    (tmp_path / MARKER_FILE).write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(WorkspaceError, match=field):
+        read_marker(tmp_path)
+
+
+def test_rnf04_started_workspace_has_normal_folder_permissions(installed: Path) -> None:
+    assert main(["start", "demo-01-suma"]) == 0
+    mode = (installed / "demo-01-suma").stat().st_mode & 0o777
+    assert mode & 0o700 == 0o700 and mode != 0o700

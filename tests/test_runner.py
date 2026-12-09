@@ -1,5 +1,6 @@
 """Pruebas del ejecutor aislado que no necesitan Docker (RF-04, RNF-03, RNF-08)."""
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -214,7 +215,8 @@ def test_rnf03_run_folder_skips_symlinks_and_restores_protected_tests(tmp_path: 
     (ws / "enlace.py").symlink_to(protected)
     (ws / "codigo.py").write_text("x = 1\n", encoding="utf-8")
     _marker(ws, "p", "c")
-    with runner.run_folder(ws, challenge, MARKER_FILE) as (work, out):
+    with runner.run_folder(ws, challenge, MARKER_FILE) as (work, out, digest):
+        assert digest  # hash de la copia, antes de poner los tests protegidos (L4)
         files = sorted(p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file())
         assert files == ["codigo.py", "tests/test_a.py"]
         assert (work / "tests" / "test_a.py").read_text(encoding="utf-8") == "original\n"
@@ -235,6 +237,143 @@ def test_rnf03_run_argv_is_locked_down(tmp_path: Path) -> None:
     user = argv[argv.index("--user") + 1]
     assert not user.startswith("0:") and user != "0"
     assert argv[-3:] == ["/bin/sh", "-c", "pytest"]
+
+
+def test_rnf03_run_argv_never_pulls_and_limits_disk_and_files(tmp_path: Path) -> None:
+    argv = runner.build_run_argv("devforge-x", "img:1", "pytest", tmp_path / "w", tmp_path / "o")
+    assert argv[argv.index("--pull") + 1] == "never"
+    ulimits = [argv[i + 1] for i, a in enumerate(argv) if a == "--ulimit"]
+    assert f"fsize={64 * 1024 * 1024}" in ulimits and "nofile=256:256" in ulimits
+    assert "/tmp:rw,size=64m" in argv
+    assert argv.index("--pull") < argv.index("img:1")  # todas las opciones van antes de la imagen
+
+
+# --- Informe: archivo no regular (M1) y cifras absurdas (L2) -----------------------------------
+
+
+def test_rnf03_report_symlink_is_rejected_and_never_read(tmp_path: Path) -> None:
+    target = tmp_path / "real.xml"
+    target.write_text('<testsuite tests="1"/>', encoding="utf-8")
+    link = tmp_path / "report.xml"
+    link.symlink_to(target)
+    with pytest.raises(ValueError, match="runner.report.invalid"):
+        parse_junit(link)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="sin tuberías con nombre en esta plataforma")
+def test_rnf03_report_fifo_is_rejected_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "report.xml"
+    os.mkfifo(fifo)
+    with pytest.raises(ValueError, match="runner.report.invalid"):
+        parse_junit(fifo)
+
+
+def test_rnf03_report_of_exactly_the_cap_plus_one_byte_is_too_big(tmp_path: Path) -> None:
+    path = _report(tmp_path, b"x" * (runner.MAX_REPORT_BYTES + 1))
+    with pytest.raises(ValueError, match="runner.report.too_big"):
+        parse_junit(path)
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "1e30", "1e400", "100001"])
+def test_rf04_junit_absurd_counts_are_invalid_not_a_crash(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ValueError, match="runner.report.invalid"):
+        parse_junit(_report(tmp_path, f'<testsuite tests="{value}" failures="0"/>'))
+
+
+def test_rf04_junit_negative_counts_are_treated_as_zero(tmp_path: Path) -> None:
+    assert parse_junit(_report(tmp_path, '<testsuite tests="3" failures="-4"/>')) == (3, 0)
+    with pytest.raises(ValueError, match="runner.report.empty"):
+        parse_junit(_report(tmp_path, '<testsuite tests="-1"/>'))
+
+
+def test_rf04_junit_testcase_elements_win_over_suite_attributes(tmp_path: Path) -> None:
+    xml = '<testsuite tests="999" failures="0"><testcase/><testcase><failure/></testcase></testsuite>'
+    assert parse_junit(_report(tmp_path, xml)) == (1, 1)
+
+
+def test_rf04_junit_too_many_testcases_is_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "MAX_REPORT_TESTS", 3)
+    with pytest.raises(ValueError, match="runner.report.invalid"):
+        parse_junit(_report(tmp_path, "<testsuite>" + "<testcase/>" * 4 + "</testsuite>"))
+
+
+# --- Archivos especiales en la copia (L3), hash (L4), borrado (L5) -----------------------------
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="sin tuberías con nombre en esta plataforma")
+def test_rnf03_fifo_in_working_copy_is_skipped_and_does_not_hang(tmp_path: Path) -> None:
+    folder = tmp_path / "w"
+    folder.mkdir()
+    (folder / "a.py").write_text("a\n", encoding="utf-8")
+    before = code_hash(folder)
+    os.mkfifo(folder / "tuberia")
+    assert [rel for rel, _ in runner.iter_user_files(folder)] == ["a.py"]
+    assert code_hash(folder) == before
+
+
+def test_rnf03_run_check_reports_os_errors_without_traceback(
+    tmp_path: Path, devforge_home: Path, demo_pack: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["pack", "add", str(demo_pack)]) == 0
+    _marker(tmp_path / "w", "demo-pack", "demo-01-suma")
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise OSError("socket raro")
+
+    monkeypatch.setattr("devforge.check.run_isolated", boom)
+    capsys.readouterr()
+    assert run_check(tmp_path / "w") == 1
+    err = capsys.readouterr().err
+    assert "socket raro" in err and "Traceback" not in err
+
+
+def test_rf06_hash_comes_from_the_tested_copy_not_a_second_read(tmp_path: Path) -> None:
+    pack = _pack(tmp_path)
+    challenge = pack.challenges[0]
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "codigo.py").write_text("x = 1\n", encoding="utf-8")
+    expected = code_hash(ws)
+    with runner.run_folder(ws, challenge, MARKER_FILE) as (work, _out, digest):
+        (ws / "codigo.py").write_text("x = 2\n", encoding="utf-8")  # cambia tras la copia
+        assert digest == expected
+        assert runner.tree_hash(work) == digest
+
+
+def test_rnf06_run_folder_is_removed_even_with_unreadable_subfolders(tmp_path: Path) -> None:
+    pack = _pack(tmp_path)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "codigo.py").write_text("x = 1\n", encoding="utf-8")
+    with runner.run_folder(ws, pack.challenges[0], MARKER_FILE) as (work, out, _digest):
+        base = work.parent
+        hidden = out / "x" / "y"
+        hidden.mkdir(parents=True)
+        (hidden / "f").write_text("dato\n", encoding="utf-8")
+        hidden.chmod(0o000)
+        hidden.parent.chmod(0o000)
+    assert not base.exists()
+
+
+def test_rf04_run_folder_setup_os_error_is_a_catalog_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = _pack(tmp_path)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "codigo.py").write_text("x\n", encoding="utf-8")
+
+    def boom(*_args: object, **_kwargs: object) -> None:
+        raise FileExistsError("ya existe")
+
+    monkeypatch.setattr(runner, "_copy_protected", boom)
+    with pytest.raises(RunnerError, match="ya existe"), runner.run_folder(
+        ws, pack.challenges[0], MARKER_FILE
+    ):
+        pass
 
 
 def test_rnf03_root_host_uses_unprivileged_user(monkeypatch: pytest.MonkeyPatch) -> None:

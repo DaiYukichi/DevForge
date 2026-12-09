@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import sys
 import time
 from pathlib import Path
@@ -16,19 +15,18 @@ from devforge.packs.errors import PackError, RegistryError
 from devforge.packs.loader import load_pack
 from devforge.packs.models import Challenge, Pack
 from devforge.packs.registry import Registry
-from devforge.runner import RunnerError, iter_user_files, run_isolated
+from devforge.runner import RunnerError, run_isolated, tree_hash
 from devforge.workspace import MARKER_FILE, EXIT_ERROR, EXIT_OK, WorkspaceError, read_marker
 
 EXIT_INTERRUPTED = 130
 
 
 def code_hash(workspace: Path) -> str:
-    """sha256 de la copia de trabajo: rutas relativas ordenadas y contenidos, sin el marcador."""
-    digest = hashlib.sha256()
-    for rel, path in iter_user_files(workspace, frozenset({MARKER_FILE})):
-        content = path.read_bytes()
-        digest.update(rel.encode("utf-8") + b"\0" + str(len(content)).encode() + b"\0" + content)
-    return digest.hexdigest()
+    """sha256 de la copia de trabajo: rutas relativas ordenadas y contenidos, sin el marcador.
+
+    `run_isolated` calcula el mismo hash sobre la copia que prueba (RunOutcome.code_hash).
+    """
+    return tree_hash(workspace, frozenset({MARKER_FILE}))
 
 
 def resolve_marker_challenge(pack_id: str, challenge_id: str) -> tuple[Pack, Challenge]:
@@ -55,7 +53,6 @@ def run_check(start: Path | None = None, timeout: float | None = None) -> int:
     try:
         marker = read_marker(start)
         pack, challenge = resolve_marker_challenge(marker.pack, marker.challenge)
-        digest = code_hash(marker.root)
         sys.stdout.write(msg("check.start", id=challenge.id) + "\n")
         outcome = run_isolated(pack, challenge, marker.root, MARKER_FILE, timeout)
         duration = time.monotonic() - started
@@ -63,12 +60,15 @@ def run_check(start: Path | None = None, timeout: float | None = None) -> int:
         try:
             record_attempt(
                 conn, challenge.id, challenge.module, duration,
-                outcome.passed, outcome.failed, digest, "practica",
+                outcome.passed, outcome.failed, outcome.code_hash, "practica",
             )
         finally:
             conn.close()
     except (WorkspaceError, RunnerError, EvidenceError) as exc:
         sys.stderr.write(str(exc) + "\n")
+        return EXIT_ERROR
+    except OSError as exc:
+        sys.stderr.write(msg("runner.error.files_failed", detail=str(exc)) + "\n")
         return EXIT_ERROR
     except KeyboardInterrupt:
         sys.stderr.write(msg("check.interrupted") + "\n")

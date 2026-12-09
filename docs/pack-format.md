@@ -116,7 +116,13 @@ un error que nombra archivo y campo:
 - Los tests de usuario se ejecutan después en un contenedor sin red (RNF-03): `--network none`, solo dos
   montajes (la copia de trabajo y la carpeta del informe), usuario no root, `--cap-drop ALL`,
   `no-new-privileges`, sistema de archivos de solo lectura (con `/tmp` en memoria) y límites de procesos,
-  memoria (512 MB) y CPU (1). El tiempo máximo es 60 s (`DEVFORGE_CHECK_TIMEOUT` lo cambia para pruebas).
+  memoria (512 MB) y CPU (1), tamaño máximo de archivo (64 MiB), 256 descriptores de archivo, `/tmp` de 64 MB y
+  `--pull never` (nunca descarga imágenes al ejecutar). El tiempo máximo es 60 s (`DEVFORGE_CHECK_TIMEOUT`
+  lo cambia para pruebas).
+- `image` debe ser una referencia de imagen de Docker válida (no puede empezar por `-`), y los `id` del pack
+  y de los retos solo pueden usar letras, números, punto, guion y guion bajo: se usan como nombre de carpeta.
+- Las entradas de `tests` deben ser archivos o carpetas concretos del reto: no pueden ser `.` ni coincidir con
+  (o contener) `solution_file` o `hints_file`.
 
 ### Contrato de resultados
 
@@ -127,6 +133,17 @@ El motor ejecuta `run` con `/bin/sh -c` dentro del contenedor, con directorio de
 - aprobados = tests − failures − errors − skipped;
 - fallidos = failures + errors;
 - si no hay informe, el intento cuenta como fallido.
+
+### Modelo de confianza y limitaciones
+
+- **Los resultados son autodeclarados.** El informe lo escribe el propio código que corre dentro del
+  contenedor (el del usuario y el de los tests), así que no es a prueba de manipulación: una copia de trabajo
+  puede falsificar un «aprobado». La evidencia sirve para el autoestudio, no como certificación.
+- **La etiqueta `image` se acepta tal como el pack la declara.** Un pack podría reutilizar la etiqueta de otro
+  pack o de una imagen ya existente en tu Docker. Instala solo packs en los que confíes.
+- **`docker build` ejecuta el Dockerfile del pack con red.** Se hace una sola vez, en el primer
+  `devforge check`, si la imagen no existe, y sin el límite de 60 s. `devforge pack add` nunca construye nada.
+  Revisa el Dockerfile de un pack antes de instalarlo.
 
 ## Copia de trabajo y `.devforge.yaml`
 

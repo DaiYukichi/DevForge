@@ -19,7 +19,16 @@ from devforge.packs.models import (
     Pack,
 )
 
-_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# Referencia de imagen de Docker: no puede empezar por «-» (inyección de argumentos, L1).
+_IMAGE_REF = re.compile(
+    r"[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?"
+)
+
+
+def is_safe_name(value: object) -> bool:
+    """Un único componente de ruta seguro: letras, números, punto, guion y guion bajo."""
+    return isinstance(value, str) and _SAFE_NAME.fullmatch(value) is not None
 
 
 class _Checker:
@@ -91,7 +100,7 @@ class _Checker:
 
 
 def _safe_name(checker: _Checker, field: str, value: str) -> bool:
-    if _SAFE_NAME.fullmatch(value):
+    if is_safe_name(value):
         return True
     checker.errors.append(
         msg("pack.error.unsafe_name", file=checker.file, field=field, value=value)
@@ -146,6 +155,10 @@ def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | N
     name = c.text("name")
     language = c.text("language")
     image = c.text("image")
+    if pack_id is not None:
+        _safe_name(c, "id", pack_id)
+    if image is not None and _IMAGE_REF.fullmatch(image) is None:
+        c.errors.append(msg("pack.error.bad_image", file=file, value=image))
 
     code_license = content_license = None
     raw_license = data.get("license")
@@ -218,6 +231,8 @@ def validate_challenge(
     c = _Checker(file, data)
     c.schema_version()
     challenge_id = c.text("id")
+    if challenge_id is not None:
+        _safe_name(c, "id", challenge_id)
     title = c.text("title")
     track = c.text("track")
     module = c.text("module")
@@ -237,7 +252,8 @@ def validate_challenge(
         if value is not None:
             _safe_rel_path(c, field, value, directory, must_exist=False)
     for entry in tests:
-        _safe_rel_path(c, "tests", entry, directory, must_exist=True)
+        if _safe_rel_path(c, "tests", entry, directory, must_exist=True):
+            _check_tests_entry(c, entry, (hints_file, solution_file))
 
     if module is not None and module != expected_module:
         c.errors.append(
@@ -255,6 +271,27 @@ def validate_challenge(
         ),
         [],
     )
+
+
+def _rel_parts(value: str) -> tuple[str, ...]:
+    return tuple(p for p in re.split(r"[\\/]", value) if p not in ("", "."))
+
+
+def _check_tests_entry(c: _Checker, entry: str, private: tuple[str | None, ...]) -> None:
+    """Un `tests` no puede ser el reto entero ni solaparse con la solución o las pistas (L9)."""
+    parts = _rel_parts(entry)
+    if not parts:
+        c.errors.append(msg("pack.error.tests_bad_entry", file=c.file, value=entry))
+        return
+    for other in private:
+        if other is None:
+            continue
+        other_parts = _rel_parts(other)
+        shared = min(len(parts), len(other_parts))
+        if other_parts and parts[:shared] == other_parts[:shared]:
+            c.errors.append(
+                msg("pack.error.tests_protected", file=c.file, value=entry, other=other)
+            )
 
 
 def _level(c: _Checker) -> tuple[str, ...]:

@@ -293,3 +293,55 @@ def test_rnf04_challenge_file_fields_reject_unsafe_paths(
     with pytest.raises(PackError) as exc:
         load_pack(demo_pack)
     assert f"«{field}»" in str(exc.value)
+
+
+UNSAFE_IDS = ["../x", "./../x", "/abs", "a/b", "a\nb", "..", "-x"]
+
+
+@pytest.mark.parametrize("bad_id", UNSAFE_IDS)
+def test_rnf04_challenge_id_must_be_a_safe_name(demo_pack: Path, bad_id: str) -> None:
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update(id=bad_id))
+    with pytest.raises(PackError, match="nombre de carpeta válido") as exc:
+        load_pack(demo_pack)
+    assert "«id»" in str(exc.value)
+
+
+@pytest.mark.parametrize("bad_id", UNSAFE_IDS)
+def test_rnf04_pack_id_must_be_a_safe_name(demo_pack: Path, bad_id: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(id=bad_id))
+    with pytest.raises(PackError, match="nombre de carpeta válido") as exc:
+        load_pack(demo_pack)
+    assert "«id»" in str(exc.value)
+
+
+@pytest.mark.parametrize("image", ["--privileged", "-v", "UPPER:1", "a b", "img:", "img\n:1", "a@sha256:abc"])
+def test_rnf03_image_must_be_a_docker_reference_not_a_flag(demo_pack: Path, image: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(image=image))
+    with pytest.raises(PackError, match="referencia de imagen"):
+        load_pack(demo_pack)
+
+
+@pytest.mark.parametrize(
+    "image", ["python:3.13-slim", "devforge/python-core:1", "img", f"img@sha256:{'a' * 64}"]
+)
+def test_rnf03_valid_image_references_are_accepted(demo_pack: Path, image: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(image=image))
+    assert load_pack(demo_pack).image == image
+
+
+@pytest.mark.parametrize("value", [".", "./", "tests/..", "solucion", "solucion/suma.py", "HINTS.md"])
+def test_rnf04_tests_cannot_cover_the_challenge_solution_or_hints(
+    demo_pack: Path, value: str
+) -> None:
+    folder = demo_pack / "modules/depuracion/challenges/demo-01-suma"
+    (folder / "solucion").mkdir()
+    (folder / "solucion" / "suma.py").write_text("x\n", encoding="utf-8")
+    (folder / "HINTS.md").write_text("pista\n", encoding="utf-8")
+    (folder / "tests").mkdir()
+    _edit(
+        demo_pack / CHALLENGE_REL,
+        lambda d: d.update(tests=[value], solution_file="solucion/suma.py", hints_file="HINTS.md"),
+    )
+    with pytest.raises(PackError) as exc:
+        load_pack(demo_pack)
+    assert "«tests»" in str(exc.value)

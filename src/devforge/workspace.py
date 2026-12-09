@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -22,6 +23,7 @@ from devforge.packs.errors import PackError, RegistryError
 from devforge.packs.loader import load_pack
 from devforge.packs.models import CHALLENGE_FILE, Challenge, Pack
 from devforge.packs.registry import Registry
+from devforge.packs.validator import is_safe_name
 
 MARKER_FILE = ".devforge.yaml"
 MARKER_SCHEMA_VERSION = 1
@@ -103,18 +105,23 @@ def _write_marker(folder: Path, pack_id: str, challenge_id: str) -> None:
 def create_workspace(pack: Pack, challenge: Challenge, parent: Path) -> Path:
     """Crea `parent/<id>` con la copia de trabajo. Todo o nada: no deja nada a medias."""
     dest = parent / challenge.id
+    # Segunda barrera (H1): el destino es un único componente directamente bajo `parent`.
+    if not is_safe_name(challenge.id) or dest.resolve().parent != parent.resolve():
+        raise WorkspaceError(
+            msg("start.error.failed", path=str(dest), detail=msg("start.error.unsafe_id"))
+        )
     if dest.exists() or dest.is_symlink():
         raise WorkspaceError(msg("start.error.exists", path=str(dest)))
-    tmp = parent / f".{challenge.id}.devforge-tmp-{os.getpid()}"
+    tmp: Path | None = None
     try:
-        if tmp.exists():
-            shutil.rmtree(tmp)
-        tmp.mkdir()
+        tmp = Path(tempfile.mkdtemp(dir=parent, prefix=".devforge-tmp-"))
+        tmp.chmod(0o755)  # mkdtemp crea 0700; la copia de trabajo es una carpeta normal del usuario
         _copy_challenge(challenge.path, tmp, _excluded(challenge))
         _write_marker(tmp, pack.id, challenge.id)
         os.rename(tmp, dest)
     except OSError as exc:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp is not None:
+            shutil.rmtree(tmp, ignore_errors=True)
         raise WorkspaceError(msg("start.error.failed", path=str(dest), detail=str(exc))) from exc
     return dest
 
@@ -146,7 +153,7 @@ def _parse_marker(path: Path) -> Marker:
         )
     pack, challenge = data.get("pack"), data.get("challenge")
     for key, value in (("pack", pack), ("challenge", challenge)):
-        if not isinstance(value, str) or not value.strip():
+        if not is_safe_name(value):
             raise WorkspaceError(
                 msg("workspace.error.marker_field", file=str(path), field=key)
             )
