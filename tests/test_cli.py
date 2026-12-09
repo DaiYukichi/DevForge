@@ -10,7 +10,6 @@ STUBS = [
     (["check"], "check"),
     (["check", "--local"], "check"),
     (["hint", "1"], "hint"),
-    (["progress"], "progress"),
     (["skill", "mark", "bucles"], "skill mark"),
     (["solution"], "solution"),
 ]

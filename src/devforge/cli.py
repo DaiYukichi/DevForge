@@ -107,5 +107,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return list_challenges()
     if name == "pack add":
         return pack_add(args.path)
+    if name == "progress":
+        from devforge.progress import run_progress
+
+        return run_progress()
     sys.stderr.write(msg("cli.not_implemented", command=name) + "\n")
     return EXIT_USAGE
