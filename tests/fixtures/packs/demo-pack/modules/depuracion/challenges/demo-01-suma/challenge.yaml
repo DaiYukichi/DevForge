@@ -1,0 +1,12 @@
+schema_version: 1
+id: demo-01-suma
+title: Suma con error
+track: demo
+module: depuracion
+level: [junior, intermedio]
+run: pytest -q
+skills: [lectura-de-tracebacks]
+prerequisites: []
+estimated_minutes: 30
+hints_file: HINTS.md
+solution_file: SOLUTION.md

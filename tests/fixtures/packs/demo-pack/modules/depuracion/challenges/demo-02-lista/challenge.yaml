@@ -1,0 +1,8 @@
+schema_version: 1
+id: demo-02-lista
+title: Lista que se pierde
+track: demo
+module: depuracion
+level: junior
+run: pytest -q
+skills: [bucles]
