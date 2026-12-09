@@ -96,6 +96,23 @@ tests: [tests, conftest.py]
 
 Los campos desconocidos se ignoran, de modo que un pack puede añadir los suyos.
 
+### Pistas (`hints_file`)
+
+Un archivo Markdown (no depende del lenguaje) donde **cada nivel es una sección que empieza con un
+encabezado de nivel 2** (`## …`), en orden: la primera sección es el nivel 1, la segunda el nivel 2, etc.
+Lo que haya antes del primer `## ` (un comentario de licencia, por ejemplo) se ignora, y un `## ` dentro de un
+bloque de código no abre nivel. `devforge hint <n>` muestra el nivel n solo si ya se abrió el n−1 (por reto), y
+registra cada apertura. El intento guarda como `pistas_usadas` el nivel más alto abierto antes de comprobar.
+
+### Solución (`solution_file`) y notas (`notes_template`)
+
+- `devforge solution` muestra `solution_file` solo si el reto está superado o tras una confirmación
+  explícita (pregunta sí/no con «no» por omisión, o `--confirmar`); registra cada visualización.
+- `devforge start` crea `NOTAS.md` en la copia de trabajo con el contenido de `notes_template` (la plantilla en
+  sí no se copia). Si el reto ya trae un `NOTAS.md`, no se pisa.
+- `skills` se marcan como dominadas (origen = id del reto) al superar `devforge check`; `devforge start` avisa,
+  sin bloquear, de los `prerequisites` que aún no están dominados.
+
 ### Reglas de ruta
 
 `build`, `hints_file`, `solution_file`, `notes_template` y cada elemento de `tests` son rutas relativas y
@@ -166,7 +183,7 @@ El motor ejecuta `run` con `/bin/sh -c` dentro del contenedor, con directorio de
 ## Copia de trabajo y `.devforge.yaml`
 
 `devforge start <reto>` copia la carpeta del reto a `./<id-del-reto>`, sin `challenge.yaml`, la solución, las
-pistas ni la plantilla de notas, y sin seguir enlaces simbólicos. Si el destino existe, no cambia nada. La
+pistas ni la plantilla de notas (esta se escribe como `NOTAS.md`), y sin seguir enlaces simbólicos. Si el destino existe, no cambia nada. La
 copia se hace en una carpeta temporal que se renombra al final, y la carpeta original no se modifica.
 
 La copia lleva un marcador `.devforge.yaml`, que `devforge check` busca en la carpeta actual o en sus

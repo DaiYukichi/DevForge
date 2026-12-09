@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from typing import Any, NoReturn
 
+from devforge.evidence import VALID_MODES
 from devforge.messages import msg
 from devforge.packs.commands import list_challenges, pack_add
 
@@ -72,6 +73,9 @@ def build_parser() -> _Parser:
 
     check = _sub(sub, "check", "cli.cmd.check")
     check.add_argument("--local", action="store_true", help=msg("cli.arg.local"))
+    check.add_argument(
+        "--modo", choices=sorted(VALID_MODES, reverse=True), default="practica", help=msg("cli.arg.mode")
+    )
 
     hint = _sub(sub, "hint", "cli.cmd.hint")
     hint.add_argument("level", metavar="n", type=_hint_level, help=msg("cli.arg.hint_level"))
@@ -83,7 +87,8 @@ def build_parser() -> _Parser:
     skill_mark = _sub(skill_sub, "mark", "cli.cmd.skill_mark")
     skill_mark.add_argument("skill", metavar="habilidad", help=msg("cli.arg.skill"))
 
-    _sub(sub, "solution", "cli.cmd.solution")
+    solution = _sub(sub, "solution", "cli.cmd.solution")
+    solution.add_argument("--confirmar", action="store_true", help=msg("cli.arg.confirm"))
     return parser
 
 
@@ -114,7 +119,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if name == "check":
         from devforge.check import run_check
 
-        return run_check(local=args.local)
+        return run_check(local=args.local, modo=args.modo)
+    if name == "hint":
+        from devforge.aids import run_hint
+
+        return run_hint(args.level)
+    if name == "solution":
+        from devforge.aids import run_solution
+
+        return run_solution(args.confirmar)
+    if name == "skill mark":
+        from devforge.aids import run_skill_mark
+
+        return run_skill_mark(args.skill)
     if name == "progress":
         from devforge.progress import run_progress
 
