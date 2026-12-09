@@ -20,5 +20,5 @@ Hay cuatro problemas en `ventas.py`:
 2. Al calcular el total de un vendedor se suma solo una parte de cada venta; falta
    multiplicar por otro dato de la fila.
 3. En la comisión se está cortando el decimal en lugar de redondearlo.
-4. En el ranking de productos se devuelve un elemento menos de los pedidos: revisa el
-   límite de la selección (`[:n]` contra `[:n - 1]`).
+4. En el ranking de productos se devuelve un elemento menos de los pedidos: revisa cómo
+   se corta la lista.
