@@ -37,6 +37,14 @@ def _read_yaml(path: Path, label: str) -> tuple[dict[str, Any] | None, str | Non
     return data, None
 
 
+def _inside(folder: Path, root: Path) -> bool:
+    """True si `folder`, resueltos los enlaces simbólicos, queda dentro de la raíz del pack."""
+    try:
+        return folder.resolve().is_relative_to(root)
+    except (OSError, RuntimeError):
+        return False
+
+
 def load_pack(root: Path) -> Pack:
     """Carga y valida el pack de la carpeta `root`. Lanza PackError con todos los fallos."""
     root = root.resolve()
@@ -58,7 +66,13 @@ def load_pack(root: Path) -> Pack:
         if not module_dir.is_dir():
             errors.append(msg("pack.error.module_missing", module=module, folder=label_dir))
             continue
+        if not _inside(module_dir, root):
+            errors.append(msg("pack.error.folder_outside", folder=label_dir))
+            continue
         for directory in sorted(p for p in module_dir.iterdir() if p.is_dir()):
+            if not _inside(directory, root):
+                errors.append(msg("pack.error.folder_outside", folder=f"{label_dir}/{directory.name}"))
+                continue
             label = f"{label_dir}/{directory.name}/{CHALLENGE_FILE}"
             cdata, cerror = _read_yaml(directory / CHALLENGE_FILE, label)
             if cerror or cdata is None:

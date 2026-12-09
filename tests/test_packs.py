@@ -208,3 +208,140 @@ def test_rnf04_loader_never_uses_unsafe_yaml_load() -> None:
         assert "yaml.unsafe_load" not in text, path
         assert "yaml.full_load" not in text, path
         assert "Loader=yaml.Loader" not in text, path
+
+
+# --- pack.yaml `build` and challenge path fields (RNF-04, RF-02) -------------------------------
+
+
+def _add_build(demo_pack: Path, value: str = "docker/Dockerfile", create: bool = True) -> None:
+    if create:
+        (demo_pack / "docker").mkdir(exist_ok=True)
+        (demo_pack / "docker" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(build=value))
+
+
+def test_rf02_build_valid_is_loaded(demo_pack: Path) -> None:
+    _add_build(demo_pack)
+    assert load_pack(demo_pack).build == "docker/Dockerfile"
+
+
+def test_rf02_build_is_optional(demo_pack: Path) -> None:
+    assert load_pack(demo_pack).build is None
+
+
+@pytest.mark.parametrize("value", ["/etc/passwd", "../Dockerfile", "docker/../../x", "a\\..\\b"])
+def test_rnf04_build_absolute_or_parent_rejected(demo_pack: Path, value: str) -> None:
+    _add_build(demo_pack, value, create=False)
+    with pytest.raises(PackError) as exc:
+        load_pack(demo_pack)
+    assert "pack.yaml" in str(exc.value)
+    assert "build" in str(exc.value)
+
+
+def test_rf02_build_missing_file_rejected(demo_pack: Path) -> None:
+    _add_build(demo_pack, "docker/Dockerfile", create=False)
+    with pytest.raises(PackError, match=r"pack.yaml.*build.*no existe"):
+        load_pack(demo_pack)
+
+
+def test_rnf04_build_symlink_escaping_pack_rejected(demo_pack: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "fuera"
+    outside.write_text("FROM scratch\n", encoding="utf-8")
+    (demo_pack / "docker").mkdir()
+    (demo_pack / "docker" / "Dockerfile").symlink_to(outside)
+    _add_build(demo_pack, create=False)
+    with pytest.raises(PackError, match=r"build.*fuera de la carpeta"):
+        load_pack(demo_pack)
+
+
+def test_rf02_tests_valid_is_loaded(demo_pack: Path) -> None:
+    folder = demo_pack / "modules/depuracion/challenges/demo-01-suma"
+    (folder / "tests").mkdir()
+    (folder / "conftest.py").write_text("", encoding="utf-8")
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update(tests=["tests", "conftest.py"],
+                                                        notes_template="NOTAS.md"))
+    challenge = load_pack(demo_pack).challenges[0]
+    assert challenge.tests == ("tests", "conftest.py")
+    assert challenge.notes_template == "NOTAS.md"
+
+
+@pytest.mark.parametrize("value", ["/abs/tests", "../tests", "nada-de-esto"])
+def test_rf02_tests_bad_entry_rejected(demo_pack: Path, value: str) -> None:
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update(tests=[value]))
+    with pytest.raises(PackError) as exc:
+        load_pack(demo_pack)
+    assert CHALLENGE_REL in str(exc.value)
+    assert "«tests»" in str(exc.value)
+
+
+def test_rnf04_tests_symlink_escaping_challenge_rejected(demo_pack: Path, tmp_path: Path) -> None:
+    folder = demo_pack / "modules/depuracion/challenges/demo-01-suma"
+    outside = tmp_path / "fuera"
+    outside.mkdir()
+    (folder / "tests").symlink_to(outside, target_is_directory=True)
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update(tests=["tests"]))
+    with pytest.raises(PackError, match="fuera de la carpeta"):
+        load_pack(demo_pack)
+
+
+@pytest.mark.parametrize("field", ["hints_file", "solution_file", "notes_template"])
+@pytest.mark.parametrize("value", ["/etc/passwd", "../../secreto.md"])
+def test_rnf04_challenge_file_fields_reject_unsafe_paths(
+    demo_pack: Path, field: str, value: str
+) -> None:
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update({field: value}))
+    with pytest.raises(PackError) as exc:
+        load_pack(demo_pack)
+    assert f"«{field}»" in str(exc.value)
+
+
+UNSAFE_IDS = ["../x", "./../x", "/abs", "a/b", "a\nb", "..", "-x"]
+
+
+@pytest.mark.parametrize("bad_id", UNSAFE_IDS)
+def test_rnf04_challenge_id_must_be_a_safe_name(demo_pack: Path, bad_id: str) -> None:
+    _edit(demo_pack / CHALLENGE_REL, lambda d: d.update(id=bad_id))
+    with pytest.raises(PackError, match="nombre de carpeta válido") as exc:
+        load_pack(demo_pack)
+    assert "«id»" in str(exc.value)
+
+
+@pytest.mark.parametrize("bad_id", UNSAFE_IDS)
+def test_rnf04_pack_id_must_be_a_safe_name(demo_pack: Path, bad_id: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(id=bad_id))
+    with pytest.raises(PackError, match="nombre de carpeta válido") as exc:
+        load_pack(demo_pack)
+    assert "«id»" in str(exc.value)
+
+
+@pytest.mark.parametrize("image", ["--privileged", "-v", "UPPER:1", "a b", "img:", "img\n:1", "a@sha256:abc"])
+def test_rnf03_image_must_be_a_docker_reference_not_a_flag(demo_pack: Path, image: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(image=image))
+    with pytest.raises(PackError, match="referencia de imagen"):
+        load_pack(demo_pack)
+
+
+@pytest.mark.parametrize(
+    "image", ["python:3.13-slim", "devforge/python-core:1", "img", f"img@sha256:{'a' * 64}"]
+)
+def test_rnf03_valid_image_references_are_accepted(demo_pack: Path, image: str) -> None:
+    _edit(demo_pack / "pack.yaml", lambda d: d.update(image=image))
+    assert load_pack(demo_pack).image == image
+
+
+@pytest.mark.parametrize("value", [".", "./", "tests/..", "solucion", "solucion/suma.py", "HINTS.md"])
+def test_rnf04_tests_cannot_cover_the_challenge_solution_or_hints(
+    demo_pack: Path, value: str
+) -> None:
+    folder = demo_pack / "modules/depuracion/challenges/demo-01-suma"
+    (folder / "solucion").mkdir()
+    (folder / "solucion" / "suma.py").write_text("x\n", encoding="utf-8")
+    (folder / "HINTS.md").write_text("pista\n", encoding="utf-8")
+    (folder / "tests").mkdir()
+    _edit(
+        demo_pack / CHALLENGE_REL,
+        lambda d: d.update(tests=[value], solution_file="solucion/suma.py", hints_file="HINTS.md"),
+    )
+    with pytest.raises(PackError) as exc:
+        load_pack(demo_pack)
+    assert "«tests»" in str(exc.value)

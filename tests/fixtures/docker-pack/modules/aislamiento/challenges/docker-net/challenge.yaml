@@ -1,0 +1,8 @@
+schema_version: 1
+id: docker-net
+title: Sonda de red (debe fallar sin red)
+track: python
+module: aislamiento
+level: [junior]
+run: python probe_net.py
+skills: [aislamiento]

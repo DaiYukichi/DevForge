@@ -107,6 +107,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return list_challenges()
     if name == "pack add":
         return pack_add(args.path)
+    if name == "start":
+        from devforge.workspace import start_challenge
+
+        return start_challenge(args.challenge)
+    if name == "check" and not args.local:
+        from devforge.check import run_check
+
+        return run_check()
     if name == "progress":
         from devforge.progress import run_progress
 

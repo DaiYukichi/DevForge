@@ -6,8 +6,6 @@ from devforge.messages import msg
 COMMANDS = ["list", "pack", "start", "check", "hint", "progress", "skill", "solution"]
 
 STUBS = [
-    (["start", "x"], "start"),
-    (["check"], "check"),
     (["check", "--local"], "check"),
     (["hint", "1"], "hint"),
     (["skill", "mark", "bucles"], "skill mark"),
@@ -24,11 +22,6 @@ def test_rnf09_help_lists_eight_subcommands_in_spanish(capsys: pytest.CaptureFix
         assert command in out
     assert msg("cli.description") in out
     assert msg("cli.cmd.start") in out
-
-
-def test_rf03_start_stub_prints_catalog_message(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["start", "x"]) == 2
-    assert msg("cli.not_implemented", command="start") in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("argv", "name"), STUBS)
