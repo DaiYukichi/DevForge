@@ -6,7 +6,11 @@ track: python
 module: tests-y-depuracion
 level:
   - junior
-run: python -m pytest -v tests
+run: python -m pytest -v tests --junitxml="$DEVFORGE_JUNIT"
+tests:
+  - tests
+  - conftest.py
+  - datos
 skills:
   - leer-tracebacks
   - depurar-con-tests

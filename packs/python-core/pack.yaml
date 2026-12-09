@@ -2,7 +2,8 @@ schema_version: 1
 id: python-core
 name: Python
 language: python
-image: python:3.13-slim
+image: devforge/python-core:1
+build: docker/Dockerfile
 license:
   code: AGPL-3.0-or-later
   content: CC-BY-SA-4.0

@@ -30,7 +30,8 @@ schema_version: 1
 id: python-core
 name: Python
 language: python
-image: python:3.13-slim
+image: devforge/python-core:1
+build: docker/Dockerfile  # opcional: Dockerfile para construir la imagen
 license:
   code: AGPL-3.0-or-later
   content: CC-BY-SA-4.0
@@ -54,6 +55,7 @@ modules:
 | `status` | Sí | `activo`, `en-revision` u `obsoleto` (RNF-12) |
 | `last_reviewed` | Sí | Fecha de la última revisión, `AAAA-MM-DD` (RNF-12) |
 | `modules` | Sí | Lista de carpetas de módulo |
+| `build` | No | Ruta, relativa a la raíz del pack, de un Dockerfile con el que construir `image` (ver «Imagen y ejecución») |
 | `requires`, `conflicts` | No | Listas de ids de otros packs |
 
 ## `challenge.yaml`
@@ -65,12 +67,14 @@ title: Informe de ventas
 track: python
 module: tests-y-depuracion
 level: [junior]
-run: pytest -q
+run: python -m pytest -v tests --junitxml="$DEVFORGE_JUNIT"
 skills: [lectura-de-tracebacks]
 prerequisites: []
 estimated_minutes: 45
 hints_file: HINTS.md
 solution_file: SOLUTION.md
+notes_template: NOTAS.plantilla.md
+tests: [tests, conftest.py]
 ```
 
 | Campo | Obligatorio | Descripción |
@@ -81,13 +85,62 @@ solution_file: SOLUTION.md
 | `track` | Sí | Ruta a la que pertenece; `devforge list` agrupa por track |
 | `module` | Sí | Debe coincidir con la carpeta del módulo que lo contiene |
 | `level` | Sí | Nivel o niveles recomendados: un texto o una lista de textos |
-| `run` | Sí | Comando de tests que se ejecuta dentro del contenedor |
+| `run` | Sí | Comando de tests que se ejecuta dentro del contenedor; debe escribir un informe JUnit XML en `$DEVFORGE_JUNIT` (ver «Contrato de resultados») |
 | `skills` | Sí | Habilidades que entrena y marca al superarse |
 | `prerequisites` | No | Habilidades que se recomienda dominar antes |
 | `estimated_minutes` | No | Duración orientativa, entero mayor que cero |
 | `hints_file`, `solution_file` | No | Archivos de pistas y solución, relativos a la carpeta del reto |
+| `notes_template` | No | Plantilla de notas, relativa a la carpeta del reto |
+| `tests` | No | Lista de archivos o carpetas **protegidos**, relativos a la carpeta del reto, que deben existir. Al comprobar, el motor los toma del pack original y no de la copia del usuario, para que editar los tests no valga como solución |
 
 Los campos desconocidos se ignoran, de modo que un pack puede añadir los suyos.
+
+### Reglas de ruta
+
+`build`, `hints_file`, `solution_file`, `notes_template` y cada elemento de `tests` son rutas relativas y
+deben quedarse dentro de su carpeta (la del pack para `build`, la del reto para los demás). Se rechazan, con
+un error que nombra archivo y campo:
+
+- rutas absolutas;
+- cualquier componente `..`;
+- rutas que, al resolver enlaces simbólicos, salen de la carpeta;
+- en `build` y `tests`, archivos o carpetas que no existen (`hints_file`, `solution_file` y `notes_template`
+  solo se comprueban en cuanto a seguridad de ruta).
+
+## Imagen y ejecución
+
+- `image` es la etiqueta de la imagen donde se ejecutan los tests. Si el pack declara `build`, esa imagen se
+  construye una sola vez desde ese Dockerfile.
+- La construcción necesita conexión (descarga la imagen base y paquetes) y la hace `devforge check` la
+  primera vez, si la imagen no existe. `devforge pack add` **nunca** construye ni ejecuta nada (RNF-04).
+- Los tests de usuario se ejecutan después en un contenedor sin red (RNF-03).
+
+### Contrato de resultados
+
+El motor ejecuta `run` con `/bin/sh -c` dentro del contenedor, con directorio de trabajo `/devforge/work`
+(la copia del usuario más los archivos protegidos) y la variable de entorno
+`DEVFORGE_JUNIT=/devforge/out/report.xml`. El comando debe escribir ahí un informe **JUnit XML**.
+
+- aprobados = tests − failures − errors − skipped;
+- fallidos = failures + errors;
+- si no hay informe, el intento cuenta como fallido.
+
+## Copia de trabajo y `.devforge.yaml`
+
+`devforge start <reto>` copia la carpeta del reto a `./<id-del-reto>`, sin `challenge.yaml`, la solución, las
+pistas ni la plantilla de notas, y sin seguir enlaces simbólicos. Si el destino existe, no cambia nada. La
+copia se hace en una carpeta temporal que se renombra al final, y la carpeta original no se modifica.
+
+La copia lleva un marcador `.devforge.yaml`, que `devforge check` busca en la carpeta actual o en sus
+superiores:
+
+```yaml
+schema_version: 1
+pack: python-core
+challenge: python-01-ventas
+```
+
+Una `schema_version` desconocida o un marcador ilegible se rechazan con un mensaje claro (RNF-10).
 
 ## Validación y errores
 

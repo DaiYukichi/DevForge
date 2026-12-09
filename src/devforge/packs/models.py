@@ -35,6 +35,8 @@ class Challenge:
     estimated_minutes: int | None = None
     hints_file: str | None = None
     solution_file: str | None = None
+    notes_template: str | None = None
+    tests: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -50,4 +52,5 @@ class Pack:
     root: Path
     requires: tuple[str, ...] = ()
     conflicts: tuple[str, ...] = ()
+    build: str | None = None
     challenges: tuple[Challenge, ...] = field(default=())

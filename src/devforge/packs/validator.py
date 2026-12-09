@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from devforge.messages import msg
@@ -99,6 +99,45 @@ def _safe_name(checker: _Checker, field: str, value: str) -> bool:
     return False
 
 
+def _safe_rel_path(checker: _Checker, field: str, value: str, base: Path, *, must_exist: bool) -> bool:
+    """Comprueba que `value` es una ruta relativa que se queda dentro de `base` (RNF-04).
+
+    Rechaza rutas absolutas, componentes «..», rutas que al resolver symlinks salen de `base` y,
+    si `must_exist`, rutas que no existen. No lee ni ejecuta nada.
+    """
+    parts = re.split(r"[\\/]", value)
+    if value.startswith(("/", "\\")) or PureWindowsPath(value).is_absolute() or Path(value).is_absolute():
+        checker.errors.append(
+            msg("pack.error.path_absolute", file=checker.file, field=field, value=value)
+        )
+        return False
+    if ".." in parts:
+        checker.errors.append(
+            msg("pack.error.path_parent", file=checker.file, field=field, value=value)
+        )
+        return False
+    target = base / value
+    resolved_base = base.resolve()
+    try:
+        resolved = target.resolve()
+    except (OSError, RuntimeError):
+        checker.errors.append(
+            msg("pack.error.path_outside", file=checker.file, field=field, value=value)
+        )
+        return False
+    if resolved != resolved_base and resolved_base not in resolved.parents:
+        checker.errors.append(
+            msg("pack.error.path_outside", file=checker.file, field=field, value=value)
+        )
+        return False
+    if must_exist and not resolved.exists():
+        checker.errors.append(
+            msg("pack.error.path_missing", file=checker.file, field=field, value=value)
+        )
+        return False
+    return True
+
+
 def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | None, list[str]]:
     """Valida el contenido de pack.yaml. Devuelve el pack (sin retos) o la lista de errores."""
     c = _Checker(file, data)
@@ -135,6 +174,9 @@ def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | N
     modules = c.text_list("modules")
     for module in modules:
         _safe_name(c, "modules", module)
+    build = c.text("build", required=False)
+    if build is not None and not _safe_rel_path(c, "build", build, root, must_exist=True):
+        build = None
 
     if c.errors:
         return None, c.errors
@@ -145,7 +187,7 @@ def validate_pack(data: dict[str, Any], file: str, root: Path) -> tuple[Pack | N
             id=pack_id, name=name, language=language, image=image,
             license=License(code=code_license, content=content_license),
             status=status, last_reviewed=last_reviewed, modules=modules, root=root,
-            requires=requires, conflicts=conflicts,
+            requires=requires, conflicts=conflicts, build=build,
         ),
         [],
     )
@@ -186,6 +228,16 @@ def validate_challenge(
     minutes = c.positive_int("estimated_minutes")
     hints_file = c.text("hints_file", required=False)
     solution_file = c.text("solution_file", required=False)
+    notes_template = c.text("notes_template", required=False)
+    tests = c.text_list("tests", required=False)
+
+    # hints/solución/plantilla: solo seguridad de ruta (pueden faltar aún); tests: deben existir.
+    for field, value in (("hints_file", hints_file), ("solution_file", solution_file),
+                         ("notes_template", notes_template)):
+        if value is not None:
+            _safe_rel_path(c, field, value, directory, must_exist=False)
+    for entry in tests:
+        _safe_rel_path(c, "tests", entry, directory, must_exist=True)
 
     if module is not None and module != expected_module:
         c.errors.append(
@@ -199,6 +251,7 @@ def validate_challenge(
             id=challenge_id, title=title, track=track, module=module, level=level, run=run,
             skills=skills, path=directory, prerequisites=prerequisites,
             estimated_minutes=minutes, hints_file=hints_file, solution_file=solution_file,
+            notes_template=notes_template, tests=tests,
         ),
         [],
     )
