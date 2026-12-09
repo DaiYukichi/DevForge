@@ -110,6 +110,12 @@ General rules that apply in every project:
 
 If the task cannot be done without one of these, stop and say so in your report.
 
+## Running shell commands
+
+- **One command per call.** No `;`, `&&`, `|` or `$(…)` chains. Permission profiles match one command at a
+  time, so a chain stops and waits for the human's approval even when every part is allowed.
+- Read files with your file tools rather than `cat … | sed …`.
+
 ## Team channel
 
 Post progress to the team channel so the human can follow the work (a Slack-like tab in Herdr):

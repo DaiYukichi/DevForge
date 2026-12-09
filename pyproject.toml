@@ -1,0 +1,38 @@
+[project]
+name = "devforge"
+version = "0.1.0"
+description = "Plataforma de código abierto para aprender y practicar un lenguaje y un stack con retos de depuración, lectura y revisión de código."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = [
+    "pyyaml>=6.0.4",
+]
+
+[project.scripts]
+devforge = "devforge.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/devforge"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "docker: needs the docker CLI and a running daemon (skipped otherwise)",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "types-pyyaml>=6.0.12.20261206",
+]

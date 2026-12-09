@@ -1,0 +1,23 @@
+# Reto python-01-ventas. Contenido bajo licencia CC BY-SA 4.0.
+schema_version: 1
+id: python-01-ventas
+title: Informe de ventas con errores
+track: python
+module: tests-y-depuracion
+level:
+  - junior
+run: python -m pytest -v tests --junitxml="$DEVFORGE_JUNIT"
+tests:
+  - tests
+  - conftest.py
+  - datos
+skills:
+  - leer-tracebacks
+  - depurar-con-tests
+prerequisites:
+  - python-basico
+  - terminal-basica
+estimated_minutes: 45
+hints_file: PISTAS.md
+solution_file: solucion/ventas.py
+notes_template: NOTAS.plantilla.md
