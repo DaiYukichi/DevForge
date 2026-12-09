@@ -53,4 +53,5 @@ class Pack:
     requires: tuple[str, ...] = ()
     conflicts: tuple[str, ...] = ()
     build: str | None = None
+    allow_local: bool = False
     challenges: tuple[Challenge, ...] = field(default=())

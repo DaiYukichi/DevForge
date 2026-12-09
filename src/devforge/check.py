@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -15,7 +16,9 @@ from devforge.packs.errors import PackError, RegistryError
 from devforge.packs.loader import load_pack
 from devforge.packs.models import Challenge, Pack
 from devforge.packs.registry import Registry
-from devforge.runner import RunnerError, RunOutcome, run_isolated, tree_hash
+from devforge.runner import (
+    DockerUnavailableError, RunnerError, RunOutcome, run_isolated, run_local, tree_hash,
+)
 from devforge.workspace import MARKER_FILE, EXIT_ERROR, EXIT_OK, WorkspaceError, read_marker
 
 EXIT_INTERRUPTED = 130
@@ -51,15 +54,38 @@ def _is_pass(outcome: RunOutcome) -> bool:
     return outcome.failed == 0 and outcome.passed > 0 and not outcome.timed_out
 
 
-def run_check(start: Path | None = None, timeout: float | None = None, modo: str = "practica") -> int:
-    """`devforge check` (RF-04). Código 0 si todos los tests pasan; 1 en cualquier otro caso."""
+def run_check(
+    start: Path | None = None, timeout: float | None = None, local: bool = False,
+    modo: str = "practica",
+) -> int:
+    """`devforge check` (RF-04). Código 0 si todos los tests pasan; 1 en cualquier otro caso.
+
+    Con `local=True` (RF-05) ejecuta sin Docker y sin aislamiento, solo si el pack lo permite.
+    `modo` (RF-15) se guarda con el intento.
+    """
     started = time.monotonic()
+    pack: Pack | None = None
     new_skills: list[str] = []
     try:
         marker = read_marker(start)
         pack, challenge = resolve_marker_challenge(marker.pack, marker.challenge)
-        sys.stdout.write(msg("check.start", id=challenge.id) + "\n")
-        outcome = run_isolated(pack, challenge, marker.root, MARKER_FILE, timeout)
+        if local:
+            if not pack.allow_local:
+                sys.stderr.write(msg("check.error.local_not_allowed", pack=pack.id) + "\n")
+                return EXIT_ERROR
+            geteuid = getattr(os, "geteuid", None)
+            if geteuid is not None and geteuid() == 0:
+                sys.stderr.write(msg("check.error.local_as_root") + "\n")
+                return EXIT_ERROR
+            # Aviso en cada ejecución, antes de copiar nada; ninguna opción lo desactiva (RNF-03).
+            sys.stderr.write(msg("check.local.warning") + "\n")
+            sys.stderr.flush()
+            sys.stdout.write(msg("check.local.start", id=challenge.id) + "\n")
+            sys.stdout.flush()
+            outcome = run_local(pack, challenge, marker.root, MARKER_FILE, timeout)
+        else:
+            sys.stdout.write(msg("check.start", id=challenge.id) + "\n")
+            outcome = run_isolated(pack, challenge, marker.root, MARKER_FILE, timeout)
         duration = time.monotonic() - started
         conn = connect()
         try:
@@ -73,6 +99,8 @@ def run_check(start: Path | None = None, timeout: float | None = None, modo: str
             conn.close()
     except (WorkspaceError, RunnerError, EvidenceError) as exc:
         sys.stderr.write(str(exc) + "\n")
+        if pack is not None and pack.allow_local and not local and isinstance(exc, DockerUnavailableError):
+            sys.stderr.write(msg("check.suggest_local", pack=pack.id) + "\n")
         return EXIT_ERROR
     except (OSError, UnicodeError) as exc:
         sys.stderr.write(msg("runner.error.files_failed", detail=str(exc)) + "\n")

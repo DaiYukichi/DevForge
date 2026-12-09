@@ -5,11 +5,6 @@ from devforge.messages import msg
 
 COMMANDS = ["list", "pack", "start", "check", "hint", "progress", "skill", "solution"]
 
-STUBS = [
-    (["check", "--local"], "check"),
-]
-
-
 def test_rnf09_help_lists_eight_subcommands_in_spanish(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as exc:
         main(["--help"])
@@ -21,19 +16,13 @@ def test_rnf09_help_lists_eight_subcommands_in_spanish(capsys: pytest.CaptureFix
     assert msg("cli.cmd.start") in out
 
 
-@pytest.mark.parametrize(("argv", "name"), STUBS)
-def test_rf01_to_rf11_each_stub_exits_2(
-    argv: list[str], name: str, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(argv) == 2
-    assert f"«{name}»" in capsys.readouterr().err
-
-
 def test_rf05_check_local_parses() -> None:
     from devforge.cli import build_parser
 
     assert build_parser().parse_args(["check", "--local"]).local is True
     assert build_parser().parse_args(["check"]).local is False
+    args = build_parser().parse_args(["check", "--local", "--modo", "evaluacion"])
+    assert args.local is True and args.modo == "evaluacion"
 
 
 def test_rnf08_missing_command_says_what_to_do(capsys: pytest.CaptureFixture[str]) -> None:
