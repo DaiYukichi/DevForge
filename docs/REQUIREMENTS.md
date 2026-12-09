@@ -130,14 +130,15 @@ Las cifras son objetivos propuestos y deben validarse con el primer prototipo.
 
 Es la interfaz más importante del MVP: de ella depende que el motor sea de verdad multi-stack. Los ejemplos son borradores y cambiarán al implementar.
 
-**Manifiesto de pack (`pack.yaml`).**
+**Manifiesto de pack (`pack.yaml`).** `image` es la etiqueta local de la imagen y `build` el Dockerfile del pack que la produce (ver preguntas abiertas, §9).
 
 ```yaml
 schema_version: 1
 id: python-core
 name: Python
 language: python
-image: python:3.13-slim
+image: devforge/python-core:1   # etiqueta local de la imagen
+build: docker/Dockerfile        # se construye una vez, con conexión
 license:
   code: AGPL-3.0-or-later
   content: CC-BY-SA-4.0
@@ -153,7 +154,9 @@ modules:
 
 | Campo | Obligatorio | Uso |
 |---|---|---|
+| schema_version | Sí | Versión del formato (RNF-10) |
 | id | Sí | Identificador único del reto |
+| title | Sí | Título que muestra `devforge list` (RF-01) |
 | track, module | Sí | Ubicación en la ruta |
 | level | Sí | Niveles para los que se recomienda |
 | run | Sí | Comando de tests que se ejecuta dentro del contenedor |
@@ -233,7 +236,7 @@ El MVP se da por terminado cuando:
 **Preguntas abiertas.**
 
 - [ ] ¿En qué lenguaje se escribe el motor? Python es lo natural para el MVP, pero un binario único (Go o Rust) facilitaría la instalación
-- [ ] ¿Cómo se distribuyen las imágenes de contenedor para trabajar sin conexión?
+- [x] ¿Cómo se distribuyen las imágenes de contenedor para trabajar sin conexión? **Decidido (9 dic 2026):** cada pack trae un Dockerfile (`build` en `pack.yaml`) que parte de una imagen base pública e instala el ejecutor de tests (por ejemplo pytest). `devforge` construye la imagen una vez, con conexión, y la etiqueta con `image`; desde ahí todo funciona sin red. Así no dependemos de imágenes de terceros que traigan el ejecutor ni de publicar imágenes propias.
 - [ ] ¿Cómo se decide que una habilidad está dominada: un solo reto superado o varios?
 - [ ] ¿Qué intervalos de repaso usa la repetición espaciada y cómo se calibran?
 - [ ] ¿Se abre el proyecto de verdad a la comunidad o se mantiene el control? Código visible con control cerrado no es open source y choca con RF-43
