@@ -7,9 +7,6 @@ COMMANDS = ["list", "pack", "start", "check", "hint", "progress", "skill", "solu
 
 STUBS = [
     (["check", "--local"], "check"),
-    (["hint", "1"], "hint"),
-    (["skill", "mark", "bucles"], "skill mark"),
-    (["solution"], "solution"),
 ]
 
 

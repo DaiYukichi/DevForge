@@ -54,7 +54,9 @@ def test_rf03_start_copies_challenge_without_solution_hints_manifest_or_notes(
     assert "demo-01-suma" in out
     assert "devforge check" in out
     files = {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()}
-    assert files == {"suma.py", "tests/test_suma.py", "INSTRUCCIONES.md", MARKER_FILE}
+    # RF-12: NOTAS.md nace de la plantilla (aquí también se llama NOTAS.md); la plantilla en sí no se copia
+    assert files == {"suma.py", "tests/test_suma.py", "INSTRUCCIONES.md", "NOTAS.md", MARKER_FILE}
+    assert (dest / "NOTAS.md").read_text(encoding="utf-8") == "notas\n"
     assert not (dest / "solucion").exists()  # folder would be empty: not created
 
 
