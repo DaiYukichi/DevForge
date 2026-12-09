@@ -1,0 +1,8 @@
+schema_version: 1
+id: docker-sleep
+title: Reto que no termina
+track: python
+module: aislamiento
+level: [junior]
+run: sleep 30
+skills: [aislamiento]

@@ -113,7 +113,10 @@ un error que nombra archivo y campo:
   construye una sola vez desde ese Dockerfile.
 - La construcción necesita conexión (descarga la imagen base y paquetes) y la hace `devforge check` la
   primera vez, si la imagen no existe. `devforge pack add` **nunca** construye ni ejecuta nada (RNF-04).
-- Los tests de usuario se ejecutan después en un contenedor sin red (RNF-03).
+- Los tests de usuario se ejecutan después en un contenedor sin red (RNF-03): `--network none`, solo dos
+  montajes (la copia de trabajo y la carpeta del informe), usuario no root, `--cap-drop ALL`,
+  `no-new-privileges`, sistema de archivos de solo lectura (con `/tmp` en memoria) y límites de procesos,
+  memoria (512 MB) y CPU (1). El tiempo máximo es 60 s (`DEVFORGE_CHECK_TIMEOUT` lo cambia para pruebas).
 
 ### Contrato de resultados
 

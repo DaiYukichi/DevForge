@@ -26,6 +26,9 @@ files = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "docker: needs the docker CLI and a running daemon (skipped otherwise)",
+]
 
 [dependency-groups]
 dev = [
