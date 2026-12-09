@@ -15,7 +15,8 @@ from typing import Final
 from devforge.messages import msg
 
 ENV_HOME: Final[str] = "DEVFORGE_HOME"
-DEFAULT_HOME_DIRNAME: Final[str] = ".devforge"
+ENV_XDG_DATA_HOME: Final[str] = "XDG_DATA_HOME"
+DEFAULT_HOME_DIRNAME: Final[str] = "devforge"
 DB_FILENAME: Final[str] = "evidencia.db"
 BUSY_TIMEOUT_MS: Final[int] = 5000
 SCHEMA_VERSION: Final[int] = 1
@@ -26,9 +27,18 @@ class EvidenceError(Exception):
 
 
 def db_path() -> Path:
-    """Devuelve la ruta al archivo SQLite de evidencia (<DEVFORGE_HOME|~/.devforge>/evidencia.db)."""
+    """Devuelve la ruta al archivo SQLite de evidencia.
+
+    Carpeta de datos, igual que en T2: ``DEVFORGE_HOME``; si no, ``$XDG_DATA_HOME/devforge``;
+    si no, ``~/.local/share/devforge``. El archivo es ``evidencia.db`` dentro de ella.
+    """
     env_home = os.environ.get(ENV_HOME)
-    home = Path(env_home).expanduser() if env_home else Path.home() / DEFAULT_HOME_DIRNAME
+    if env_home:
+        home = Path(env_home).expanduser()
+    else:
+        xdg = os.environ.get(ENV_XDG_DATA_HOME)
+        base = Path(xdg).expanduser() if xdg else Path.home() / ".local" / "share"
+        home = base / DEFAULT_HOME_DIRNAME
     return home / DB_FILENAME
 
 

@@ -64,7 +64,15 @@ def test_rf06_db_path_uses_devforge_home_and_creates_folder(
     fake_user_home = tmp_path / "user-home"
     monkeypatch.delenv("DEVFORGE_HOME", raising=False)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_user_home))
-    assert db_path() == fake_user_home / ".devforge" / "evidencia.db"
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    assert db_path() == fake_user_home / ".local" / "share" / "devforge" / "evidencia.db"
+
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg))
+    assert db_path() == xdg / "devforge" / "evidencia.db"
+
+    monkeypatch.setenv("DEVFORGE_HOME", str(tmp_path / "explicit"))
+    assert db_path() == tmp_path / "explicit" / "evidencia.db"
 
 
 def test_rf06_three_checks_are_three_queryable_records(isolated_home: Path) -> None:
